@@ -2,8 +2,10 @@ import type React from 'react';
 import { useState, useEffect, useRef } from 'react';
 import { useTheme } from 'next-themes';
 import { getSentimentLabel, type ReportLanguage } from '../../types/analysis';
+import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { cn } from '../../utils/cn';
 import { normalizeReportLanguage, getReportText } from '../../utils/reportLanguage';
+import { toTraditionalChinese } from '../../utils/zhTradConverter';
 
 interface ScoreGaugeProps {
   score: number;
@@ -76,9 +78,11 @@ export const ScoreGauge: React.FC<ScoreGaugeProps> = ({
     };
   }, [score]);
 
+  const { language: uiLanguage } = useUiLanguage();
   const reportLanguage = normalizeReportLanguage(language);
-  const text = getReportText(reportLanguage);
-  const label = getSentimentLabel(score, reportLanguage);
+  const text = getReportText(reportLanguage, uiLanguage);
+  const rawLabel = getSentimentLabel(score, uiLanguage === 'en' ? 'en' : reportLanguage);
+  const label = uiLanguage === 'zh-TW' ? toTraditionalChinese(rawLabel) : rawLabel;
 
   // Size configuration for each gauge variant.
   const sizeConfig = {

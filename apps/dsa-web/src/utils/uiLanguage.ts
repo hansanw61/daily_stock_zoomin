@@ -3,8 +3,18 @@ import type { UiLanguage } from '../i18n/uiText';
 export const UI_LANGUAGE_STORAGE_KEY = 'dsa.uiLanguage';
 
 export function normalizeUiLanguage(value?: string | null): UiLanguage | null {
-  if (value === 'zh' || value === 'en') {
-    return value;
+  if (!value) {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (normalized === 'zh-tw' || normalized === 'zh-hant' || normalized === 'zh-hk' || normalized === 'zh-mo') {
+    return 'zh-TW';
+  }
+  if (normalized === 'zh' || normalized === 'zh-cn' || normalized === 'zh-hans') {
+    return 'zh';
+  }
+  if (normalized === 'en' || normalized.startsWith('en-')) {
+    return 'en';
   }
   return null;
 }
@@ -57,6 +67,14 @@ function getBrowserUiLanguage(navigatorLike?: Pick<Navigator, 'language' | 'lang
 
   for (const candidate of languageCandidates) {
     const normalized = candidate.toLowerCase();
+    if (
+      normalized.startsWith('zh-tw')
+      || normalized.startsWith('zh-hant')
+      || normalized.startsWith('zh-hk')
+      || normalized.startsWith('zh-mo')
+    ) {
+      return 'zh-TW';
+    }
     if (normalized.startsWith('zh')) {
       return 'zh';
     }

@@ -1,4 +1,5 @@
 import type { UiLanguage } from '../i18n/uiText';
+import { withZhTw } from '../utils/zhTradConverter';
 
 export interface BacktestQuantText {
   panelTitle: string;
@@ -55,7 +56,7 @@ export interface BacktestQuantText {
   exitReasons: Record<string, string>;
 }
 
-export const BACKTEST_QUANT_TEXT: Record<UiLanguage, BacktestQuantText> = {
+export const BACKTEST_QUANT_TEXT: Record<UiLanguage, BacktestQuantText> = withZhTw<BacktestQuantText>({
   zh: {
     panelTitle: '量化风险绩效与模拟净值',
     overallScope: '全部信号样本',
@@ -208,4 +209,4 @@ export const BACKTEST_QUANT_TEXT: Record<UiLanguage, BacktestQuantText> = {
       强烈卖出: 'Strong Sell',
     },
   },
-};
+});

@@ -163,6 +163,10 @@ Go to your forked repo → `Settings` → `Secrets and variables` → `Actions` 
 | `SEARXNG_BASE_URLS` | SearXNG self-hosted instances (quota-free fallback, enable format: json in settings.yml); when empty, `searx.space` discovery is used only if public instances are explicitly enabled | Optional |
 | `SEARXNG_PUBLIC_INSTANCES_ENABLED` | Auto-discover public SearXNG instances from `searx.space` when `SEARXNG_BASE_URLS` is empty (default `false`). Public instances are commonly rate-limited or do not return JSON, so enabling this can add 30-60s per run and still yield no news | Optional |
 | `SEARXNG_TIMEOUT_SECONDS` | Per-search timeout in seconds for self-hosted SearXNG instances (default `10`, minimum `1`). Increase for slow instances (e.g. NAS deployments aggregating many engines); public-instance timeout is unaffected. GitHub Actions requires explicit variable mapping | Optional |
+| `GOOGLE_SEARCH_GROUNDING_ENABLED` | Enable Gemini Grounding with Google Search as an escalation/rescue provider (default `false`; reuses `GEMINI_API_KEY`, billed per search after free tier) | Optional |
+| `GOOGLE_SEARCH_GROUNDING_MODEL` | Optional Gemini model override for rescue search (defaults to the Gemini model configured in `LITELLM_MODEL`) | Optional |
+| `GOOGLE_SEARCH_DAILY_LIMIT` | Maximum daily rescue calls per process for Google Grounding (default `100`) | Optional |
+| `SEARCH_ESCALATION_SECONDS` | Wall-clock watchdog seconds per primary provider before escalating to Google rescue on timeout, quota, network error, or empty filtered news (default `10`) | Optional |
 | `TUSHARE_TOKEN` | [Tushare Pro](https://tushare.pro/weborder/#/login?reg=834638) Token | Optional |
 | `TUSHARE_HTTP_URL` | Tushare Pro HTTP endpoint; when unset/empty defaults to the official `http://api.tushare.pro`. Set to a `http://` or `https://` URL only when routing through a corporate proxy, cross-border network, or a self-hosted mirror | Optional |
 | `TICKPLUS_API_KEY` | [TickPlus (Recommended)](http://www.tickplus.org/register?reg=5433cf922395) A-share/ETF daily bars, realtime quotes and names; automatic fallback. See [details](tickplus.md) | Recommended |

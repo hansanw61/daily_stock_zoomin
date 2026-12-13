@@ -121,7 +121,7 @@ describe('UiLanguageContext', () => {
     }
   });
 
-  it('switches UI language immediately and persists the explicit choice', () => {
+  it('switches UI language immediately via the 3-language menu and persists the explicit choice', () => {
     localStorage.setItem(UI_LANGUAGE_STORAGE_KEY, 'zh');
 
     render(
@@ -131,11 +131,22 @@ describe('UiLanguageContext', () => {
     );
 
     const toggle = screen.getByRole('button', { name: '切换界面语言' });
-    expect(screen.getByText('界面语言')).toBeInTheDocument();
+    expect(screen.getByText('简体中文')).toBeInTheDocument();
 
+    // Open menu and switch to Traditional Chinese
     fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '繁體中文' }));
+
+    expect(localStorage.getItem(UI_LANGUAGE_STORAGE_KEY)).toBe('zh-TW');
+    expect(document.documentElement.lang).toBe('zh-TW');
+    expect(screen.getByRole('button', { name: '切換介面語言' })).toBeInTheDocument();
+
+    // Open menu again and switch to English
+    fireEvent.click(screen.getByRole('button', { name: '切換介面語言' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'English' }));
 
     expect(localStorage.getItem(UI_LANGUAGE_STORAGE_KEY)).toBe('en');
+    expect(document.documentElement.lang).toBe('en');
     expect(screen.getByRole('button', { name: 'Switch UI language' })).toBeInTheDocument();
     expect(screen.getByText('English')).toBeInTheDocument();
   });

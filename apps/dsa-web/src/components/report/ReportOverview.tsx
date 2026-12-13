@@ -9,6 +9,7 @@ import { formatDateTime } from '../../utils/format';
 import { getMarketPhaseSummaryLabel, getPartialBarLabel } from '../../utils/marketPhase';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
+import { toTraditionalChinese } from '../../utils/zhTradConverter';
 import { ShareImageButton } from './ShareImageButton';
 
 interface ReportOverviewProps {
@@ -168,13 +169,20 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
   details,
   watchlist,
 }) => {
-  const { t } = useUiLanguage();
+  const { language: uiLanguage, t } = useUiLanguage();
   const reportLanguage = normalizeReportLanguage(meta.reportLanguage);
-  const text = getReportText(reportLanguage);
-  const marketPhaseLabel = getMarketPhaseSummaryLabel(meta.marketPhaseSummary, reportLanguage);
+  const text = getReportText(reportLanguage, uiLanguage);
+  const effectivePhaseLanguage = uiLanguage === 'en'
+    ? 'en'
+    : uiLanguage === 'zh-TW' && reportLanguage === 'zh'
+      ? 'zh-TW'
+      : reportLanguage;
+  const marketPhaseLabel = getMarketPhaseSummaryLabel(meta.marketPhaseSummary, effectivePhaseLanguage);
   const partialBarLabel = meta.marketPhaseSummary?.isPartialBar === true
-    ? getPartialBarLabel(reportLanguage)
+    ? getPartialBarLabel(effectivePhaseLanguage)
     : null;
+  const localizeReportValue = (val?: string | null) =>
+    val && uiLanguage === 'zh-TW' ? toTraditionalChinese(val) : val;
   const relatedBoards = (Array.isArray(details?.belongBoards) ? details.belongBoards : [])
     .filter((board) => normalizeBoardName(board?.name).length > 0);
   const boardSignals = buildBoardSignalMaps(details);
@@ -333,7 +341,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                 <div className="space-y-1.5">
                   <h4 className="home-insight-title text-[11px] font-medium uppercase tracking-[0.16em]">{text.actionAdvice}</h4>
                   <p className="home-insight-body text-sm leading-6">
-                    {summary.operationAdvice || text.noAdvice}
+                    {localizeReportValue(summary.operationAdvice) || text.noAdvice}
                   </p>
                 </div>
               </div>
@@ -356,7 +364,7 @@ export const ReportOverview: React.FC<ReportOverviewProps> = ({
                 <div className="space-y-1.5">
                   <h4 className="home-insight-title text-[11px] font-medium uppercase tracking-[0.16em]">{text.trendPrediction}</h4>
                   <p className="home-insight-body text-sm leading-6">
-                    {summary.trendPrediction || text.noPrediction}
+                    {localizeReportValue(summary.trendPrediction) || text.noPrediction}
                   </p>
                 </div>
               </div>

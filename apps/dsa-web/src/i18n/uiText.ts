@@ -1,4 +1,6 @@
-export type UiLanguage = 'zh' | 'en';
+import { deepToTraditionalChinese } from '../utils/zhTradConverter';
+
+export type UiLanguage = 'zh-TW' | 'zh' | 'en';
 
 const zh = {
   'common.cancel': '取消',
@@ -28,10 +30,13 @@ const zh = {
   'common.copied': '已复制!',
   'common.copyFailed': '复制失败',
 
-  'language.current': '中文',
+  'language.current': '简体中文',
   'language.english': 'English',
+  'language.simplified': '简体中文',
+  'language.traditional': '繁體中文',
   'language.short.en': 'EN',
-  'language.short.zh': '中',
+  'language.short.zh': '简',
+  'language.short.zhTw': '繁',
   'language.toggle': '切换界面语言',
   'language.uiLanguage': '界面语言',
 
@@ -1151,8 +1156,11 @@ const en: Record<UiTextKey, string> = {
 
   'language.current': 'English',
   'language.english': 'English',
+  'language.simplified': '简体中文',
+  'language.traditional': '繁體中文',
   'language.short.en': 'EN',
-  'language.short.zh': '中',
+  'language.short.zh': '简',
+  'language.short.zhTw': '繁',
   'language.toggle': 'Switch UI language',
   'language.uiLanguage': 'UI language',
 
@@ -2240,7 +2248,21 @@ const en: Record<UiTextKey, string> = {
   'palette.stockHint': 'Jump to Home dashboard with ticker pre-selected',
 };
 
+const zhTw: Record<UiTextKey, string> = {
+  ...deepToTraditionalChinese(zh),
+  'language.current': '繁體中文',
+  'language.english': 'English',
+  'language.simplified': '简体中文',
+  'language.traditional': '繁體中文',
+  'language.short.en': 'EN',
+  'language.short.zh': '简',
+  'language.short.zhTw': '繁',
+  'language.toggle': '切換介面語言',
+  'language.uiLanguage': '介面語言',
+};
+
 export const UI_TEXT: Record<UiLanguage, Record<UiTextKey, string>> = {
+  'zh-TW': zhTw,
   zh,
   en,
 };

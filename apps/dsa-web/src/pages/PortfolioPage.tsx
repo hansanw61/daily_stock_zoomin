@@ -9,6 +9,8 @@ import { getParsedApiError } from '../api/error';
 import { ApiErrorAlert, Card, Badge, ConfirmDialog, EmptyState, InlineAlert, StatusDot } from '../components/common';
 import { PortfolioSignalSummary } from '../components/decision-signals/DecisionSignalDisplay';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
+import type { UiLanguage } from '../i18n/uiText';
+import { toTraditionalChinese, withZhTw } from '../utils/zhTradConverter';
 import { formatUiText } from '../i18n/uiText';
 import { PORTFOLIO_TEXT } from '../locales/featureText';
 import type { FxRefreshFeedback } from '../utils/portfolioFormat';
@@ -90,21 +92,21 @@ type PortfolioSignalLookupResult = {
   error: string | null;
 };
 
-type PortfolioPageLanguage = 'zh' | 'en';
+type PortfolioPageLanguage = UiLanguage;
 
 const PORTFOLIO_LIMITATION_LABELS: Record<string, Record<PortfolioPageLanguage, string>> = {
-  realtime_quote_best_effort: {
+  realtime_quote_best_effort: withZhTw({
     zh: '实时行情为尽力获取',
     en: 'Realtime quotes are best-effort',
-  },
-  fx_and_cost_basis_partial: {
+  }),
+  fx_and_cost_basis_partial: withZhTw({
     zh: '汇率与成本基础为部分口径',
     en: 'FX and cost basis are partial',
-  },
-  sector_and_risk_metrics_limited: {
+  }),
+  sector_and_risk_metrics_limited: withZhTw({
     zh: '行业与风险指标覆盖有限',
     en: 'Sector and risk metrics are limited',
-  },
+  }),
 };
 
 type PendingDelete =
@@ -133,7 +135,7 @@ const PORTFOLIO_INPUT_CLASS =
 const PORTFOLIO_SELECT_CLASS = `${PORTFOLIO_INPUT_CLASS} appearance-none pr-10`;
 const PORTFOLIO_FILE_PICKER_CLASS =
   'input-surface input-focus-glow flex h-11 w-full cursor-pointer items-center justify-center rounded-xl border bg-transparent px-4 text-sm transition-all focus:outline-none disabled:cursor-not-allowed disabled:opacity-60';
-const PORTFOLIO_RISK_DASHBOARD_TEXT = {
+const PORTFOLIO_RISK_DASHBOARD_TEXT = withZhTw({
   zh: {
     title: '风险与暴露看板',
     riskFlags: '风险旗标',
@@ -188,7 +190,7 @@ const PORTFOLIO_RISK_DASHBOARD_TEXT = {
     snapshotUnavailable: 'Portfolio snapshot unavailable',
     snapshotUnavailableDescription: 'Holdings and valuation are unknown. Refresh to try again.',
   },
-} as const;
+});
 
 type RiskDashboardText = typeof PORTFOLIO_RISK_DASHBOARD_TEXT[PortfolioPageLanguage];
 type PortfolioRiskFlagTone = 'success' | 'warning' | 'danger' | 'neutral';
@@ -229,7 +231,9 @@ function isNewerSignal(left: DecisionSignalItem | undefined, right: DecisionSign
 }
 
 function formatPortfolioLimitation(limitation: string, language: PortfolioPageLanguage): string {
-  return PORTFOLIO_LIMITATION_LABELS[limitation]?.[language] ?? limitation;
+  const mapped = PORTFOLIO_LIMITATION_LABELS[limitation]?.[language];
+  if (mapped) return mapped;
+  return language === 'zh-TW' ? toTraditionalChinese(limitation) : limitation;
 }
 
 function sumPositionMarketValue(positions: PortfolioPositionItem[]): number {

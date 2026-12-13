@@ -5,6 +5,7 @@ import type {
   StrategyConsensusLevel,
   StrategyConsensusSummary,
 } from '../../types/analysis';
+import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
 import { Badge, Card } from '../common';
 
@@ -35,6 +36,7 @@ export const StrategyConsensusStrip: React.FC<StrategyConsensusStripProps> = ({
   consensus,
   language = 'zh',
 }) => {
+  const { language: uiLanguage } = useUiLanguage();
   // m2: a degraded payload (missing / non-finite counts) must render nothing
   // rather than "undefined 多".
   const countsAreFinite =
@@ -50,7 +52,7 @@ export const StrategyConsensusStrip: React.FC<StrategyConsensusStripProps> = ({
     return null;
   }
 
-  const text = getReportText(normalizeReportLanguage(language)).strategyConsensus;
+  const text = getReportText(normalizeReportLanguage(language), uiLanguage).strategyConsensus;
   const distribution = [
     `${consensus.bullCount} ${text.bull}`,
     `${consensus.neutralCount} ${text.neutral}`,

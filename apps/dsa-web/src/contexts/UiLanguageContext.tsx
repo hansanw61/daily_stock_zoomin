@@ -49,7 +49,7 @@ export const UiLanguageProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   useLayoutEffect(() => {
     registerActiveTabUiLanguage(providerId, language);
     if (typeof document !== 'undefined') {
-      document.documentElement.lang = language === 'en' ? 'en' : 'zh-CN';
+      document.documentElement.lang = language === 'en' ? 'en' : language === 'zh-TW' ? 'zh-TW' : 'zh-CN';
     }
   }, [language, providerId]);
 

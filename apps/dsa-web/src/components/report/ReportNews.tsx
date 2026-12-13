@@ -6,7 +6,9 @@ import { ApiErrorAlert, Card } from '../common';
 import { DashboardPanelHeader, DashboardStateBlock } from '../dashboard';
 import { historyApi } from '../../api/history';
 import type { NewsIntelItem, ReportLanguage } from '../../types/analysis';
+import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
+import { toTraditionalChinese } from '../../utils/zhTradConverter';
 
 interface ReportNewsProps {
   recordId?: number;  // 分析历史记录主键 ID
@@ -33,9 +35,16 @@ const NEWS_SOURCE_TEXT = {
  * 资讯区组件 - 终端风格
  */
 export const ReportNews: React.FC<ReportNewsProps> = ({ recordId, limit = 8, language = 'zh' }) => {
+  const { language: uiLanguage } = useUiLanguage();
   const reportLanguage = normalizeReportLanguage(language);
-  const text = getReportText(reportLanguage);
-  const sourceText = NEWS_SOURCE_TEXT[reportLanguage];
+  const text = getReportText(reportLanguage, uiLanguage);
+  const rawSourceText = uiLanguage === 'en' ? NEWS_SOURCE_TEXT.en : NEWS_SOURCE_TEXT[reportLanguage];
+  const sourceText = uiLanguage === 'zh-TW'
+    ? {
+      sourceLabel: toTraditionalChinese(rawSourceText.sourceLabel),
+      sourceHint: toTraditionalChinese(rawSourceText.sourceHint),
+    }
+    : rawSourceText;
   const [isLoading, setIsLoading] = useState(false);
   const [items, setItems] = useState<NewsIntelItem[]>([]);
   const [error, setError] = useState<ParsedApiError | null>(null);

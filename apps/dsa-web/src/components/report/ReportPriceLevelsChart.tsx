@@ -24,6 +24,7 @@ import {
   type PriceChartDatum,
 } from '../../utils/priceChart';
 import { getQuantChartText, type QuantChartText } from '../../utils/quantChartText';
+import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { getReportText } from '../../utils/reportLanguage';
 
 interface ReportPriceLevelsChartProps {
@@ -256,7 +257,8 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
   const [showBoll, setShowBoll] = useState<boolean>(false);
   const [subPanel, setSubPanel] = useState<SubPanelMode>('none');
 
-  const text = getReportText(language).priceLevelsChart;
+  const { language: uiLanguage } = useUiLanguage();
+  const text = getReportText(language, uiLanguage).priceLevelsChart;
   const qText = getQuantChartText(language);
   const isUnadjusted = priceAdjustment === 'unadjusted';
 

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Search, Sparkles } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
+import { toTraditionalChinese } from '../../utils/zhTradConverter';
 import { useStockIndex } from '../../hooks/useStockIndex';
 import type { Market } from '../../types/stockIndex';
 import { searchStocks } from '../../utils/searchStocks';
@@ -294,7 +295,12 @@ const CommandPaletteDialog: React.FC<{ onClose: () => void }> = ({ onClose }) =>
                             MARKET_BADGE_CONFIG[item.market]?.className ?? 'border-border/60 bg-elevated/75 text-muted-text'
                           }`}
                         >
-                          {MARKET_BADGE_CONFIG[item.market]?.labels[language] ?? item.market}
+                          {(() => {
+                            const labels = MARKET_BADGE_CONFIG[item.market]?.labels;
+                            if (!labels) return item.market;
+                            if (language === 'en') return labels.en;
+                            return language === 'zh-TW' ? toTraditionalChinese(labels.zh) : labels.zh;
+                          })()}
                         </span>
                       ) : null}
                       <span className="truncate">{item.title}</span>

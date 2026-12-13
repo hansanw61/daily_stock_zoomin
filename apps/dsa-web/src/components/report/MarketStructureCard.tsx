@@ -8,7 +8,9 @@ import type {
   RankedThemeItem,
   ReportLanguage,
 } from '../../types/analysis';
+import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { normalizeReportLanguage } from '../../utils/reportLanguage';
+import { deepToTraditionalChinese } from '../../utils/zhTradConverter';
 import { Badge, Card } from '../common';
 import { DashboardPanelHeader } from '../dashboard';
 
@@ -171,16 +173,21 @@ const valueList = (items?: string[], limit = 4): string[] => {
 };
 
 export const MarketStructureCard: React.FC<MarketStructureCardProps> = ({ context, language }) => {
+  const { language: uiLanguage } = useUiLanguage();
   if (!context || context.schemaVersion !== 'market-structure-v1' || context.status === 'not_supported') {
     return null;
   }
 
   const reportLanguage = normalizeReportLanguage(language);
-  const text = reportLanguage === 'en'
+  const text = uiLanguage === 'en'
     ? TEXT.en
-    : reportLanguage === 'ko'
-      ? TEXT.ko
-      : TEXT.zh;
+    : uiLanguage === 'zh-TW' && reportLanguage === 'zh'
+      ? deepToTraditionalChinese(TEXT.zh)
+      : reportLanguage === 'en'
+        ? TEXT.en
+        : reportLanguage === 'ko'
+          ? TEXT.ko
+          : TEXT.zh;
   const marketTheme = context.marketThemeContext;
   const stockPosition = context.stockMarketPosition;
   if (!marketTheme || !stockPosition) {

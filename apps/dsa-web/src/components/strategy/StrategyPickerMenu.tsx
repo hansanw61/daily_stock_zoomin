@@ -2,6 +2,7 @@ import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Search, X } from 'lucide-react';
 import type { UiLanguage } from '../../i18n/uiText';
+import { withZhTw } from '../../utils/zhTradConverter';
 import {
   BUILTIN_STRATEGY_CATEGORIES,
   STRATEGY_CATEGORY_LABELS,
@@ -38,7 +39,7 @@ const PICKER_UI_TEXT: Record<
     emptyTitle: string;
     resetFilters: string;
   }
-> = {
+> = withZhTw({
   zh: {
     searchPlaceholder: '搜索策略或因子（如 VCP、布林带、海龟）',
     searchAriaLabel: '搜索分析策略',
@@ -53,7 +54,7 @@ const PICKER_UI_TEXT: Record<
     emptyTitle: 'No matching strategies found',
     resetFilters: 'Reset filters',
   },
-};
+});
 
 /**
  * Categorized, searchable strategy dropdown panel ready for Home/Chat strategy pickers.

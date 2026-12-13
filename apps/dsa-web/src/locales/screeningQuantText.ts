@@ -1,4 +1,5 @@
 import type { UiLanguage } from '../i18n/uiText';
+import { withZhTw } from '../utils/zhTradConverter';
 
 export interface ScreeningQuantText {
   blueprintTitle: string;
@@ -45,7 +46,7 @@ export interface ScreeningQuantText {
   marketRegimes: Record<string, string>;
 }
 
-export const SCREENING_QUANT_TEXT: Record<UiLanguage, ScreeningQuantText> = {
+export const SCREENING_QUANT_TEXT: Record<UiLanguage, ScreeningQuantText> = withZhTw<ScreeningQuantText>({
   zh: {
     blueprintTitle: '策略因子权重与画像蓝图',
     dailyFeaturesRequired: '日K量化特征增强',
@@ -176,4 +177,4 @@ export const SCREENING_QUANT_TEXT: Record<UiLanguage, ScreeningQuantText> = {
       high_volume: 'High Volume',
     },
   },
-};
+});

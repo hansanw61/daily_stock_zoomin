@@ -1,5 +1,6 @@
 import type { UiLanguage } from '../i18n/uiText';
 import { getUiLanguageStorage, normalizeUiLanguage, UI_LANGUAGE_STORAGE_KEY } from './uiLanguage';
+import { withZhTw } from './zhTradConverter';
 
 const mountedTabUiLanguages = new Map<symbol, UiLanguage>();
 
@@ -132,7 +133,7 @@ export const getTodayInShanghai = (): string => formatDateInShanghai(new Date())
 export const getRecentStartDate = (days: number): string =>
   shiftDateKey(getTodayInShanghai(), -days);
 
-const REPORT_TYPE_LABELS: Record<UiLanguage, Record<string, string>> = {
+const REPORT_TYPE_LABELS: Record<UiLanguage, Record<string, string>> = withZhTw<Record<string, string>>({
   zh: {
     simple: '普通',
     detailed: '标准',
@@ -147,7 +148,7 @@ const REPORT_TYPE_LABELS: Record<UiLanguage, Record<string, string>> = {
     brief: 'Brief',
     market_review: 'Market Review',
   },
-};
+});
 
 export const formatReportType = (value?: string, language?: UiLanguage): string => {
   if (!value) return '—';

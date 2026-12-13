@@ -4,6 +4,7 @@ import type { ReportDetails as ReportDetailsType, ReportLanguage } from '../../t
 import { Card } from '../common';
 import { DashboardPanelHeader } from '../dashboard';
 import { copyTextToClipboard } from '../../utils/clipboard';
+import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
 
 interface ReportDetailsProps {
@@ -51,8 +52,9 @@ export const ReportDetails: React.FC<ReportDetailsProps> = ({
   recordId,
   language = 'zh',
 }) => {
+  const { language: uiLanguage } = useUiLanguage();
   const reportLanguage = normalizeReportLanguage(language);
-  const text = getReportText(reportLanguage);
+  const text = getReportText(reportLanguage, uiLanguage);
   const rawJsonStr = details?.rawResult ? serializeDetailValue(details.rawResult) : '';
   const snapshotJsonStr = details?.contextSnapshot ? serializeDetailValue(details.contextSnapshot) : '';
   const rawPanelKey = `${recordId ?? ''}\u0000${rawJsonStr}`;

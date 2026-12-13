@@ -6,6 +6,8 @@ import type {
   ReportLanguage,
 } from '../../types/analysis';
 import { normalizeReportLanguage } from '../../utils/reportLanguage';
+import { useUiLanguage } from '../../contexts/UiLanguageContext';
+import { deepToTraditionalChinese, toTraditionalChinese } from '../../utils/zhTradConverter';
 import { Badge, Card, StatusDot } from '../common';
 import { DashboardPanelHeader } from '../dashboard';
 
@@ -297,19 +299,25 @@ const formatMissingReason = (
   reason: string,
   language: ReportLanguage,
   status: AnalysisContextPackBlockStatus,
+  isTw: boolean,
 ): string => {
   const detail = MISSING_REASON_LABELS[language][reason]
     || STATUS_FALLBACK_GUIDANCE[language][status]
     || UNKNOWN_REASON_DETAILS[language];
-  return `${detail} (${TEXT[language].diagnosticCode}: ${reason})`;
+  const diagLabel = TEXT[language].diagnosticCode;
+  const output = `${detail} (${diagLabel}: ${reason})`;
+  return isTw ? toTraditionalChinese(output) : output;
 };
 
 export const AnalysisContextSummary: React.FC<AnalysisContextSummaryProps> = ({
   overview,
   language = 'zh',
 }) => {
+  const { language: uiLanguage } = useUiLanguage();
   const reportLanguage = normalizeReportLanguage(language);
-  const text = TEXT[reportLanguage];
+  const effectiveLang: ReportLanguage = uiLanguage === 'en' ? 'en' : reportLanguage;
+  const isTw = uiLanguage === 'zh-TW' && effectiveLang === 'zh';
+  const text = isTw ? deepToTraditionalChinese(TEXT.zh) : TEXT[effectiveLang];
 
   if (!overview || !overview.blocks?.length) {
     return null;
@@ -331,7 +339,7 @@ export const AnalysisContextSummary: React.FC<AnalysisContextSummaryProps> = ({
   const qualityLevel = quality?.level || undefined;
   const qualityStyle = qualityLevel ? QUALITY_STYLE[qualityLevel] : undefined;
   const qualityLabel = qualityLevel ? text.qualityLevel[qualityLevel] : undefined;
-  const limitations = quality?.limitations?.map((item) => formatLimitation(item, reportLanguage, text)) || [];
+  const limitations = quality?.limitations?.map((item) => formatLimitation(item, effectiveLang, text)) || [];
 
   return (
     <Card variant="bordered" padding="none" className="home-panel-card">
@@ -444,16 +452,21 @@ export const AnalysisContextSummary: React.FC<AnalysisContextSummaryProps> = ({
                 ? block.missingReasons
                   ?.map((reason) => formatMissingReason(
                     reason,
-                    reportLanguage,
+                    effectiveLang,
                     block.status,
+                    isTw,
                   ))
                   .join('; ')
-                : STATUS_FALLBACK_GUIDANCE[reportLanguage][block.status];
+                : (isTw
+                  ? toTraditionalChinese(STATUS_FALLBACK_GUIDANCE.zh[block.status] || '')
+                  : STATUS_FALLBACK_GUIDANCE[effectiveLang][block.status]);
               return (
                 <div key={block.key} className="home-subpanel p-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-foreground">{block.label}</p>
+                      <p className="truncate text-sm font-medium text-foreground">
+                        {isTw ? toTraditionalChinese(block.label || '') : block.label}
+                      </p>
                       <p className="mt-1 truncate text-xs text-secondary-text">
                         {text.source}: {block.source || text.sourceUnavailable}
                       </p>

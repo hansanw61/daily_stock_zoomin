@@ -3,6 +3,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Activity, Check, ChevronDown, Copy, TriangleAlert, Workflow } from 'lucide-react';
 import { historyApi } from '../../api/history';
 import { formatUiText, UI_TEXT } from '../../i18n/uiText';
+import { useUiLanguage } from '../../contexts/UiLanguageContext';
+import { deepToTraditionalChinese } from '../../utils/zhTradConverter';
 import type {
   ReportLanguage,
   RunDiagnosticComponent,
@@ -172,9 +174,14 @@ export const ReportDiagnostics: React.FC<ReportDiagnosticsProps> = ({
   language = 'zh',
   onOpenRunFlow,
 }) => {
+  const { language: uiLanguage } = useUiLanguage();
   const reportLanguage = normalizeReportLanguage(language);
-  const text = TEXT[reportLanguage];
-  const runFlowText = UI_TEXT[reportLanguage === 'ko' ? 'en' : reportLanguage];
+  const effectiveLang = uiLanguage === 'en' ? 'en' : reportLanguage;
+  const isTw = uiLanguage === 'zh-TW' && effectiveLang === 'zh';
+  const text = isTw ? deepToTraditionalChinese(TEXT.zh) : TEXT[effectiveLang];
+  const runFlowText = UI_TEXT[
+    uiLanguage === 'en' ? 'en' : uiLanguage === 'zh-TW' ? 'zh-TW' : effectiveLang === 'ko' ? 'en' : effectiveLang
+  ];
   const [fetchState, setFetchState] = useState<{
     recordId?: number;
     summary: RunDiagnosticSummary | null;

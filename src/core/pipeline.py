@@ -533,6 +533,18 @@ class StockAnalysisPipeline:
                 searxng_base_urls=self.config.searxng_base_urls,
                 searxng_public_instances_enabled=self.config.searxng_public_instances_enabled,
                 searxng_timeout_seconds=getattr(self.config, "searxng_timeout_seconds", None),
+                google_grounding_keys=(
+                    self.config.gemini_api_keys
+                    if getattr(self.config, "google_search_grounding_enabled", False)
+                    else None
+                ),
+                google_grounding_model=(
+                    self.config.get_effective_google_grounding_model()
+                    if hasattr(self.config, "get_effective_google_grounding_model")
+                    else None
+                ),
+                google_grounding_daily_limit=getattr(self.config, "google_search_daily_limit", 100),
+                search_escalation_seconds=getattr(self.config, "search_escalation_seconds", 10),
                 news_max_age_days=self.config.news_max_age_days,
                 news_strategy_profile=getattr(self.config, "news_strategy_profile", "short"),
             )
@@ -645,7 +657,55 @@ class StockAnalysisPipeline:
                 )
                 return True, None
 
-            # 从数据源获取数据
+            # 增量抓取检查：若本地已有足够历史底稿且仅落后数日，仅拉取最新几笔并重算指标
+            if not force_refresh:
+                from src.services.incremental_history_sync import (
+                    compute_incremental_start_date,
+                    detect_adjustment_drift,
+                    merge_and_recompute_indicators,
+                )
+
+                local_rows = self.db.get_latest_data(code, days=30)
+                inc_start = compute_incremental_start_date(local_rows, target_date)
+                if inc_start is not None:
+                    if _is_current_stock_cancelled():
+                        return False, "股票分析已取消"
+                    logger.info(
+                        "%s(%s) attempting incremental fetch: %s ~ %s",
+                        stock_name,
+                        code,
+                        inc_start.isoformat(),
+                        target_date.isoformat(),
+                    )
+                    inc_df, inc_source = self.fetcher_manager.get_daily_data(
+                        code,
+                        start_date=inc_start.strftime("%Y-%m-%d"),
+                        end_date=target_date.strftime("%Y-%m-%d"),
+                    )
+                    if inc_df is not None and not inc_df.empty:
+                        inc_df = self._filter_closed_daily_bars(inc_df, target_date)
+                    if (
+                        inc_df is not None
+                        and not inc_df.empty
+                        and not detect_adjustment_drift(local_rows, inc_df)
+                    ):
+                        if _is_current_stock_cancelled():
+                            return False, "股票分析已取消"
+                        merged_tail = merge_and_recompute_indicators(
+                            local_rows, inc_df, tail_only=True
+                        )
+                        saved_count = self.db.save_daily_data(merged_tail, code, inc_source)
+                        logger.info(
+                            "%s(%s) incremental data saved (source: %s, fetched %d rows, added %d rows)",
+                            stock_name,
+                            code,
+                            inc_source,
+                            len(inc_df),
+                            saved_count,
+                        )
+                        return True, None
+
+            # 从数据源获取数据（全量回退路径）
             if _is_current_stock_cancelled():
                 return False, "股票分析已取消"
             logger.info(f"{stock_name}({code}) fetching data from data sources...")
@@ -675,6 +735,30 @@ class StockAnalysisPipeline:
             error_msg = f"获取/保存数据失败: {str(e)}"
             logger.error(f"{stock_name}({code}) failed to fetch/save data: {e}")
             return False, error_msg
+
+    def prefetch_history(
+        self,
+        stock_codes: Optional[List[str]] = None,
+        *,
+        lookback_days: int = 300,
+        force: bool = False,
+        current_time: Optional[datetime] = None,
+    ) -> Dict[str, Dict[str, Any]]:
+        """Prefetch historical daily bars (default 300 calendar days) into local DB."""
+        from src.services.incremental_history_sync import prefetch_stock_history
+
+        codes = list(stock_codes) if stock_codes is not None else list(self.config.stock_list)
+        return prefetch_stock_history(
+            self.db,
+            self.fetcher_manager,
+            codes,
+            lookback_days=lookback_days,
+            force=force,
+            resolve_target_date=lambda code: self._resolve_resume_target_date(
+                code, current_time=current_time
+            ),
+            filter_closed_bars=self._filter_closed_daily_bars,
+        )
     
     def analyze_stock(
         self,

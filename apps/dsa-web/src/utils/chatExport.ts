@@ -2,6 +2,7 @@ import type { UiLanguage } from '../i18n/uiText';
 import { type LocalizableSkill, resolveMessageSkillLabels } from '../locales/strategyText';
 import type { Message } from '../stores/agentChatStore';
 import { getRuntimeInitialLanguage } from './uiLanguage';
+import { withZhTw } from './zhTradConverter';
 
 export const MAX_CHAT_NOTIFICATION_CHARS = 50_000;
 
@@ -18,7 +19,7 @@ const CHAT_EXPORT_TEXT: Record<UiLanguage, {
   userHeading: string;
   assistantHeading: string;
   filenamePrefix: string;
-}> = {
+}> = withZhTw({
   zh: {
     locale: 'zh-CN',
     title: '# 问股会话',
@@ -26,6 +27,14 @@ const CHAT_EXPORT_TEXT: Record<UiLanguage, {
     userHeading: '## 用户',
     assistantHeading: '## AI',
     filenamePrefix: '问股会话',
+  },
+  'zh-TW': {
+    locale: 'zh-TW',
+    title: '# 問股對話',
+    generatedAt: '產生時間',
+    userHeading: '## 使用者',
+    assistantHeading: '## AI',
+    filenamePrefix: '問股對話',
   },
   en: {
     locale: 'en-US',
@@ -35,7 +44,7 @@ const CHAT_EXPORT_TEXT: Record<UiLanguage, {
     assistantHeading: '## AI',
     filenamePrefix: 'ask-ai-session',
   },
-};
+});
 
 function formatCompactTimestamp(now: Date): string {
   const pad = (value: number) => value.toString().padStart(2, '0');

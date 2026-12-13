@@ -1,4 +1,5 @@
 import type { UiLanguage } from '../i18n/uiText';
+import { isChineseUiLanguage, toTraditionalChinese, withZhTw } from '../utils/zhTradConverter';
 
 type StrategyText = { name: string; description: string };
 
@@ -19,7 +20,7 @@ type MessageSkillSource = {
  * while the API still returns the bundled text; a user override or custom
  * skill with the same id keeps whatever text the API returns.
  */
-export const BUILTIN_STRATEGY_TEXT: Record<string, Record<UiLanguage, StrategyText>> = {
+export const BUILTIN_STRATEGY_TEXT: Record<string, Record<'zh' | 'en', StrategyText>> = {
   bottom_volume: {
     zh: { name: '底部放量', description: '检测长期下跌后底部放量信号，潜在趋势反转信号。' },
     en: { name: 'Bottom Volume Surge', description: 'Detects a volume surge at the bottom after a prolonged decline, a potential trend-reversal signal.' },
@@ -113,11 +114,11 @@ export const BUILTIN_STRATEGY_CATEGORIES: readonly StrategyCategoryId[] = [
 ] as const;
 
 export const STRATEGY_CATEGORY_LABELS: Record<StrategyCategoryId, Record<UiLanguage, string>> = {
-  all: { zh: '全部', en: 'All' },
-  quant: { zh: '量化因子', en: 'Quant' },
-  trend: { zh: '趋势顺势', en: 'Trend' },
-  pattern_reversal: { zh: '形态/反转', en: 'Pattern & Reversal' },
-  framework: { zh: '综合框架', en: 'Framework' },
+  all: withZhTw({ zh: '全部', en: 'All' }),
+  quant: withZhTw({ zh: '量化因子', en: 'Quant' }),
+  trend: withZhTw({ zh: '趋势顺势', en: 'Trend' }),
+  pattern_reversal: withZhTw({ zh: '形态/反转', en: 'Pattern & Reversal' }),
+  framework: withZhTw({ zh: '综合框架', en: 'Framework' }),
 };
 
 const STRATEGY_CATEGORY_MAP: Record<string, Exclude<StrategyCategoryId, 'all'>> = {
@@ -174,11 +175,21 @@ export function getStrategyCategory(
 export function localizeSkill<T extends LocalizableSkill>(skill: T, language: UiLanguage): T {
   // Skill ids come from the API (custom YAML names included), so only look up
   // own keys: ids such as `constructor` must not resolve to Object.prototype.
-  if (language === 'zh' || !Object.hasOwn(BUILTIN_STRATEGY_TEXT, skill.id)) {
+  if (language === 'zh') {
+    return skill;
+  }
+  if (language === 'zh-TW') {
+    return {
+      ...skill,
+      name: toTraditionalChinese(skill.name),
+      description: toTraditionalChinese(skill.description),
+    };
+  }
+  if (!Object.hasOwn(BUILTIN_STRATEGY_TEXT, skill.id)) {
     return skill;
   }
   const text = BUILTIN_STRATEGY_TEXT[skill.id];
-  const localized = text[language];
+  const localized = text.en;
   return {
     ...skill,
     name: skill.name === text.zh.name ? localized.name : skill.name,
@@ -195,16 +206,18 @@ export function localizeBuiltInSkillDisplayName(name: string, language: UiLangua
   if (language === 'en' && name === '通用') {
     return 'General';
   }
-  if (language === 'zh' && name === 'General') {
+  if (isChineseUiLanguage(language) && name === 'General') {
     return '通用';
   }
-  const sourceLocale: UiLanguage = language === 'en' ? 'zh' : 'en';
+  const sourceLocale: 'zh' | 'en' = language === 'en' ? 'zh' : 'en';
+  const targetLocale: 'zh' | 'en' = language === 'en' ? 'en' : 'zh';
   for (const entry of Object.values(BUILTIN_STRATEGY_TEXT)) {
     if (entry[sourceLocale].name === name) {
-      return entry[language].name;
+      const targetName = entry[targetLocale].name;
+      return language === 'zh-TW' ? toTraditionalChinese(targetName) : targetName;
     }
   }
-  return name;
+  return language === 'zh-TW' ? toTraditionalChinese(name) : name;
 }
 
 /** Resolves message skill badges/headers using skill IDs when present and display-name lookup otherwise. */
@@ -234,18 +247,19 @@ export function resolveMessageSkillLabels(
       if (Object.hasOwn(BUILTIN_STRATEGY_TEXT, id)) {
         const entry = BUILTIN_STRATEGY_TEXT[id];
         if (!rawName || rawName === id || rawName === entry.zh.name || rawName === entry.en.name) {
-          return entry[language].name;
+          const targetName = language === 'en' ? entry.en.name : entry.zh.name;
+          return language === 'zh-TW' ? toTraditionalChinese(targetName) : targetName;
         }
-        return rawName;
+        return language === 'zh-TW' ? toTraditionalChinese(rawName) : rawName;
       }
       const fallback = rawName || id;
       if (language === 'en' && fallback === '通用') {
         return 'General';
       }
-      if (language === 'zh' && fallback === 'General') {
+      if (isChineseUiLanguage(language) && fallback === 'General') {
         return '通用';
       }
-      return fallback;
+      return language === 'zh-TW' ? toTraditionalChinese(fallback) : fallback;
     });
   }
 

@@ -5,6 +5,7 @@ import { stocksApi, type StockHistoryResponse, type StockKLineItem } from '../..
 import type { ReportLanguage, ReportStrategy as ReportStrategyType } from '../../types/analysis';
 import { Card } from '../common';
 import { DashboardPanelHeader } from '../dashboard';
+import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import { getReportText, normalizeReportLanguage } from '../../utils/reportLanguage';
 
 const ReportPriceLevelsChart = lazy(() => import('./ReportPriceLevelsChart').then(
@@ -206,12 +207,13 @@ export const ReportStrategy: React.FC<ReportStrategyProps> = ({
     failed: false,
   });
 
+  const { language: uiLanguage } = useUiLanguage();
   if (!strategy) {
     return null;
   }
 
   const reportLanguage = normalizeReportLanguage(language);
-  const text = getReportText(reportLanguage);
+  const text = getReportText(reportLanguage, uiLanguage);
   const canShowChart = Boolean(recordId && recordId > 0 && symbol);
 
   const isSameReport = chartState.key === reportKey && chartState.requestSeq === activeRequestSeq;

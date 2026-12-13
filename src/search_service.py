@@ -11,6 +11,7 @@ A股自选股智能分析系统 - 搜索服务模块
 4. 搜索结果缓存和格式化
 """
 
+import contextvars
 import logging
 import multiprocessing
 import re
@@ -18,6 +19,7 @@ import threading
 import time
 import unicodedata
 from abc import ABC, abstractmethod
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -45,9 +47,41 @@ from src.data.stock_mapping import (
     canonicalize_foreign_stock_code,
     foreign_stock_english_aliases,
 )
+from src.services.market_symbol_utils import get_suffix_market
 from src.services.run_diagnostics import record_provider_run, record_provider_run_started
 
 logger = logging.getLogger(__name__)
+
+_SEARCH_WATCHDOG_EXECUTOR = ThreadPoolExecutor(
+    max_workers=8,
+    thread_name_prefix="search-watchdog",
+)
+_PROVIDER_COOLDOWN_SECONDS = 300.0
+_QUOTA_ERROR_MARKERS = (
+    "429",
+    "402",
+    "432",
+    "too many request",
+    "rate limit",
+    "quota",
+    "credit",
+    "insufficient",
+    "exceeded",
+    "exhausted",
+)
+_NETWORK_ERROR_MARKERS = (
+    "timeout",
+    "timed out",
+    "connection",
+    "remote end closed",
+    "remotedisconnected",
+    "name resolution",
+    "getaddrinfo",
+    "ssl",
+    "unreachable",
+    "refused",
+    "reset by peer",
+)
 
 _SEARCH_TIMEOUT_PROCESS_START_METHOD = "spawn"
 _SEARCH_TIMEOUT_PROCESS_JOIN_GRACE_SECONDS = 1.0
@@ -2290,6 +2324,14 @@ class SearchService:
         "{name} technical analysis",
         "{name} {code} performance volume",
     ]
+    # 增强搜索关键词模板（台股 繁體中文）
+    ENHANCED_SEARCH_KEYWORDS_TW = [
+        "{name} 台股 今日 股價",
+        "{name} {code} 最新 報價 走勢",
+        "{name} 法人 買賣超 技術分析",
+        "{name} 財報 月營收 法說會",
+        "{name} {code} 漲跌 成交量",
+    ]
     NEWS_OVERSAMPLE_FACTOR = 2
     NEWS_OVERSAMPLE_MAX = 10
     FUTURE_TOLERANCE_DAYS = 1
@@ -2332,16 +2374,19 @@ class SearchService:
     )
     _OFFICIAL_SOURCE_TERMS = (
         "cninfo", "sse.com", "szse.cn", "hkexnews", "sec.gov", "nasdaq.com",
-        "nyse.com", "上交所", "深交所", "港交所", "证券交易所",
+        "nyse.com", "mops.twse.com.tw", "twse.com.tw", "tpex.org.tw",
+        "上交所", "深交所", "港交所", "证券交易所", "公開資訊觀測站", "證交所", "櫃買中心",
     )
     _OFFICIAL_SOURCE_HOSTS = (
         "cninfo.com.cn", "sse.com", "sse.com.cn", "szse.cn", "hkexnews.hk",
         "sec.gov", "nasdaq.com", "nyse.com",
+        "mops.twse.com.tw", "twse.com.tw", "tpex.org.tw",
     )
     _OFFICIAL_SOURCE_LABELS = (
         "cninfo", "hkexnews", "巨潮资讯", "巨潮资讯网",
         "上交所", "深交所", "港交所", "证券交易所",
         "上海证券交易所", "深圳证券交易所", "香港交易所", "香港联合交易所",
+        "公開資訊觀測站", "台灣證券交易所", "證交所", "櫃買中心",
     )
     _LOW_QUALITY_DOWNLOAD_ACTION_TERMS = (
         "下载", "安装", "下载安装", "下载安装到手机", "下载链接",
@@ -2436,6 +2481,10 @@ class SearchService:
         searxng_base_urls: Optional[List[str]] = None,
         searxng_public_instances_enabled: bool = False,
         searxng_timeout_seconds: Optional[int] = None,
+        google_grounding_keys: Optional[List[str]] = None,
+        google_grounding_model: Optional[str] = None,
+        google_grounding_daily_limit: int = 100,
+        search_escalation_seconds: float = 10.0,
         news_max_age_days: int = 3,
         news_strategy_profile: str = "short",
     ):
@@ -2464,10 +2513,18 @@ class SearchService:
             "searxng_base_urls": list(searxng_base_urls or []),
             "searxng_public_instances_enabled": bool(searxng_public_instances_enabled),
             "searxng_timeout_seconds": searxng_timeout_seconds,
+            "google_grounding_keys": list(google_grounding_keys or []),
+            "google_grounding_model": google_grounding_model,
+            "google_grounding_daily_limit": int(google_grounding_daily_limit),
+            "search_escalation_seconds": float(search_escalation_seconds),
             "news_max_age_days": int(news_max_age_days),
             "news_strategy_profile": news_strategy_profile,
         }
         self._providers: List[BaseSearchProvider] = []
+        self._rescue_provider: Any = None
+        self._search_escalation_seconds = max(0.05, float(search_escalation_seconds))
+        self._provider_cooldowns: Dict[str, float] = {}
+        self._cooldown_lock = threading.Lock()
         self.news_max_age_days = max(1, news_max_age_days)
         raw_profile = (news_strategy_profile or "short").strip().lower()
         self.news_strategy_profile = normalize_news_strategy_profile(news_strategy_profile)
@@ -2529,8 +2586,23 @@ class SearchService:
             else:
                 logger.info("Enabled SearXNG public instance auto-discovery mode")
 
-        if not self._providers:
+        if not self._providers and not google_grounding_keys:
             logger.warning("No search capability configured; news search will be unavailable")
+
+        if google_grounding_keys:
+            from src.services.google_grounding_search import GoogleGroundingSearchProvider
+
+            self._rescue_provider = GoogleGroundingSearchProvider(
+                google_grounding_keys,
+                model=(google_grounding_model or "").strip() or "gemini-4-hydrogen",
+                daily_limit=google_grounding_daily_limit,
+            )
+            logger.info(
+                "Configured Google Grounding rescue search (model=%s, daily_limit=%d, escalation=%.1fs)",
+                self._rescue_provider.model,
+                google_grounding_daily_limit,
+                self._search_escalation_seconds,
+            )
 
         # In-memory search result cache: {cache_key: (timestamp, SearchResponse)}
         self._cache: Dict[str, Tuple[float, 'SearchResponse']] = {}
@@ -2683,6 +2755,8 @@ class SearchService:
         prefer_chinese: bool,
     ) -> Dict[str, str]:
         """Resolve Brave locale hints without forcing US bias onto non-US symbols."""
+        if get_suffix_market(stock_code) == "tw" and prefer_chinese:
+            return {"search_lang": "zh-hant", "country": "TW"}
         if prefer_chinese:
             return {"search_lang": "zh-hans", "country": "CN"}
         if cls._is_us_stock(stock_code):
@@ -2717,7 +2791,136 @@ class SearchService:
     @property
     def is_available(self) -> bool:
         """检查是否有可用的搜索引擎"""
-        return any(p.is_available for p in self._providers)
+        return any(p.is_available for p in self._providers) or bool(
+            self._rescue_provider is not None and self._rescue_provider.is_available
+        )
+
+    def _is_provider_on_cooldown(self, provider_name: str) -> bool:
+        with self._cooldown_lock:
+            until = self._provider_cooldowns.get(provider_name)
+            if until is None:
+                return False
+            if time.monotonic() < until:
+                return True
+            self._provider_cooldowns.pop(provider_name, None)
+            return False
+
+    def _mark_provider_cooldown(self, provider_name: str, reason: str) -> None:
+        with self._cooldown_lock:
+            self._provider_cooldowns[provider_name] = time.monotonic() + _PROVIDER_COOLDOWN_SECONDS
+        logger.warning(
+            "[SearchCooldown] %s entered %.0fs cooldown due to %s",
+            provider_name,
+            _PROVIDER_COOLDOWN_SECONDS,
+            reason,
+        )
+
+    @staticmethod
+    def _classify_escalation_reason(error_message: Optional[str]) -> Optional[str]:
+        msg = str(error_message or "").strip().lower()
+        if not msg:
+            return None
+        if any(marker in msg for marker in _QUOTA_ERROR_MARKERS):
+            return "quota"
+        if any(marker in msg for marker in _NETWORK_ERROR_MARKERS):
+            return "network"
+        return None
+
+    def _run_provider_guarded(
+        self,
+        provider: BaseSearchProvider,
+        query: str,
+        max_results: int,
+        *,
+        days: int = 7,
+        **search_kwargs: Any,
+    ) -> Tuple[SearchResponse, Optional[str]]:
+        """Run provider.search with a hard wall-clock watchdog and cooldown tracking."""
+        if self._is_provider_on_cooldown(provider.name):
+            return (
+                SearchResponse(
+                    query=query,
+                    results=[],
+                    provider=provider.name,
+                    success=False,
+                    error_message=f"{provider.name} is on cooldown",
+                ),
+                "cooldown",
+            )
+
+        ctx = contextvars.copy_context()
+
+        def _invoke() -> SearchResponse:
+            return ctx.run(provider.search, query, max_results=max_results, days=days, **search_kwargs)
+
+        started_at = time.monotonic()
+        future = _SEARCH_WATCHDOG_EXECUTOR.submit(_invoke)
+        try:
+            response = future.result(timeout=self._search_escalation_seconds)
+        except FuturesTimeoutError:
+            elapsed = time.monotonic() - started_at
+            self._mark_provider_cooldown(provider.name, f"timeout>{self._search_escalation_seconds:.1f}s")
+            return (
+                SearchResponse(
+                    query=query,
+                    results=[],
+                    provider=provider.name,
+                    success=False,
+                    error_message=f"Search timeout exceeded {self._search_escalation_seconds:.1f}s",
+                    search_time=elapsed,
+                ),
+                "timeout",
+            )
+        except Exception as exc:
+            elapsed = time.monotonic() - started_at
+            reason = self._classify_escalation_reason(str(exc)) or "network"
+            self._mark_provider_cooldown(provider.name, reason)
+            return (
+                SearchResponse(
+                    query=query,
+                    results=[],
+                    provider=provider.name,
+                    success=False,
+                    error_message=str(exc),
+                    search_time=elapsed,
+                ),
+                reason,
+            )
+
+        if not response.success:
+            reason = self._classify_escalation_reason(response.error_message)
+            if reason is not None:
+                self._mark_provider_cooldown(provider.name, reason)
+                return response, reason
+        return response, None
+
+    def _rescue_search(
+        self,
+        query: str,
+        *,
+        stock_code: str = "",
+        stock_name: str = "",
+        max_results: int = 5,
+        days: int = 7,
+        reason: str = "fallback",
+    ) -> Optional[SearchResponse]:
+        """Escalate to Google Grounding rescue search when enabled and available."""
+        rescue = self._rescue_provider
+        if rescue is None or not rescue.is_available:
+            return None
+        logger.warning(
+            "[SearchRescue] Escalating to %s (reason=%s, target=%s)",
+            rescue.name,
+            reason,
+            stock_code or query[:40],
+        )
+        return rescue.search_for_target(
+            query,
+            stock_code=stock_code,
+            stock_name=stock_name,
+            max_results=max_results,
+            days=days,
+        )
 
     def _cache_key(self, query: str, max_results: int, days: int) -> str:
         """Build a cache key from query parameters."""
@@ -4101,6 +4304,7 @@ class SearchService:
             return cached
 
         had_provider_success = False
+        escalation_reason: Optional[str] = None
         try:
             for provider in self._providers:
                 raise_if_stock_cancelled()
@@ -4113,26 +4317,34 @@ class SearchService:
                     search_kwargs.update(self._brave_search_locale("", prefer_chinese=prefer_chinese))
 
                 started_at = time.monotonic()
-                try:
-                    record_provider_run_started(
-                        data_type="news_search",
-                        provider=provider.name,
-                        operation="search_topic_news",
-                    )
-                    response = provider.search(query, provider_max_results, days=search_days, **search_kwargs)
-                except Exception as exc:
+                record_provider_run_started(
+                    data_type="news_search",
+                    provider=provider.name,
+                    operation="search_topic_news",
+                )
+                response, esc_reason = self._run_provider_guarded(
+                    provider,
+                    query,
+                    provider_max_results,
+                    days=search_days,
+                    **search_kwargs,
+                )
+
+                raise_if_stock_cancelled()
+                if esc_reason in {"timeout", "quota", "network"}:
                     self._record_news_search_run(
                         provider=provider.name,
                         operation="search_topic_news",
                         success=False,
                         latency_ms=self._elapsed_ms(started_at),
-                        error_type=type(exc).__name__,
-                        error_message=exc,
+                        error_type=esc_reason,
+                        error_message=response.error_message,
                     )
-                    logger.warning("%s topic search failed: %s, trying next engine", provider.name, exc)
+                    escalation_reason = esc_reason
+                    break
+                if esc_reason == "cooldown":
                     continue
 
-                raise_if_stock_cancelled()
                 had_provider_success = had_provider_success or bool(response.success)
                 filtered = self._filter_news_response(
                     response,
@@ -4175,6 +4387,39 @@ class SearchService:
                     error_type="NoUsableNews",
                     error_message=response.error_message or "过滤后无有效题材新闻",
                 )
+
+            rescue_resp = self._rescue_search(
+                query,
+                stock_name=topic_text,
+                max_results=provider_max_results,
+                days=search_days,
+                reason=escalation_reason or "no_usable_news",
+            )
+            if rescue_resp is not None and rescue_resp.success and rescue_resp.results:
+                filtered_rescue = self._filter_news_response(
+                    rescue_resp,
+                    search_days=search_days,
+                    max_results=provider_max_results,
+                    log_scope=f"{topic_text}:GoogleGrounding:topic_news",
+                    deduplicate=False,
+                )
+                if filtered_rescue.success and filtered_rescue.results:
+                    prioritized, _ = self._prioritize_news_language(
+                        filtered_rescue,
+                        prefer_chinese=prefer_chinese,
+                    )
+                    prioritized = self._filter_ranked_news_for_context(
+                        prioritized,
+                        log_scope=f"{topic_text}:GoogleGrounding:topic_news",
+                    )
+                    prioritized = self._deduplicate_news_response(
+                        prioritized,
+                        max_results=provider_max_results,
+                    )
+                    limited = self._limit_search_response(prioritized, max_results=max_results)
+                    if limited.results:
+                        self._put_cache(cache_key, limited)
+                        return limited
 
             return SearchResponse(
                 query=query,
@@ -4352,10 +4597,11 @@ class SearchService:
             return cached
 
         try:
-            # 依次尝试各个搜索引擎（若过滤后为空，继续尝试下一引擎）
+            # 依次尝试各个搜索引擎（若过滤后为空，继续尝试下一引擎；超时/额度/网络错误立即救援）
             had_provider_success = False
             best_ranked_response: Optional[SearchResponse] = None
             best_ranked_stats: Optional[Dict[str, int]] = None
+            escalation_reason: Optional[str] = None
             for provider in self._providers:
                 raise_if_stock_cancelled()
                 if not provider.is_available:
@@ -4373,24 +4619,34 @@ class SearchService:
                     )
 
                 started_at = time.monotonic()
-                try:
-                    record_provider_run_started(
-                        data_type="news_search",
-                        provider=provider.name,
-                        operation="search_stock_news",
-                    )
-                    response = provider.search(query, provider_max_results, days=search_days, **search_kwargs)
-                except Exception as exc:
+                record_provider_run_started(
+                    data_type="news_search",
+                    provider=provider.name,
+                    operation="search_stock_news",
+                )
+                response, esc_reason = self._run_provider_guarded(
+                    provider,
+                    query,
+                    provider_max_results,
+                    days=search_days,
+                    **search_kwargs,
+                )
+                raise_if_stock_cancelled()
+
+                if esc_reason in {"timeout", "quota", "network"}:
                     self._record_news_search_run(
                         provider=provider.name,
                         operation="search_stock_news",
                         success=False,
                         latency_ms=self._elapsed_ms(started_at),
-                        error_type=type(exc).__name__,
-                        error_message=exc,
+                        error_type=esc_reason,
+                        error_message=response.error_message,
                     )
-                    raise
-                raise_if_stock_cancelled()
+                    escalation_reason = esc_reason
+                    break
+                if esc_reason == "cooldown":
+                    continue
+
                 filtered_response = self._filter_news_response(
                     response,
                     search_days=search_days,
@@ -4524,6 +4780,52 @@ class SearchService:
                             response.error_message,
                         )
 
+            if escalation_reason is not None or best_ranked_response is None:
+                rescue_resp = self._rescue_search(
+                    query,
+                    stock_code=stock_code,
+                    stock_name=stock_name,
+                    max_results=provider_max_results,
+                    days=search_days,
+                    reason=escalation_reason or "no_usable_news",
+                )
+                if rescue_resp is not None and rescue_resp.success and rescue_resp.results:
+                    filtered_rescue = self._filter_news_response(
+                        rescue_resp,
+                        search_days=search_days,
+                        max_results=provider_max_results,
+                        log_scope=f"{stock_code}:GoogleGrounding:stock_news",
+                        deduplicate=False,
+                    )
+                    if filtered_rescue.success and filtered_rescue.results:
+                        language_rescue, _ = self._prioritize_news_language(
+                            filtered_rescue,
+                            prefer_chinese=prefer_chinese,
+                        )
+                        ranked_rescue = self._rank_news_response(
+                            language_rescue,
+                            stock_code=stock_code,
+                            stock_name=stock_name,
+                            prefer_chinese=prefer_chinese,
+                            max_results=len(language_rescue.results),
+                            log_scope=f"{stock_code}:GoogleGrounding:stock_news",
+                        )
+                        admitted_rescue = self._filter_ranked_news_for_context(
+                            ranked_rescue,
+                            log_scope=f"{stock_code}:GoogleGrounding:stock_news",
+                        )
+                        admitted_rescue = self._deduplicate_news_response(
+                            admitted_rescue,
+                            max_results=provider_max_results,
+                        )
+                        limited_rescue = self._limit_search_response(
+                            admitted_rescue,
+                            max_results=max_results,
+                        )
+                        if limited_rescue.results:
+                            self._put_cache(cache_key, limited_rescue)
+                            return limited_rescue
+
             if best_ranked_response is not None:
                 self._put_cache(cache_key, best_ranked_response)
                 return best_ranked_response
@@ -4596,15 +4898,32 @@ class SearchService:
         logger.info("Searching stock events: %s(%s), event_count=%d", stock_name, stock_code, len(event_types))
         
         # 依次尝试各个搜索引擎
+        escalation_reason: Optional[str] = None
         for provider in self._providers:
             if not provider.is_available:
                 continue
-            
-            response = provider.search(query, max_results=5)
-            
-            if response.success:
+
+            response, esc_reason = self._run_provider_guarded(provider, query, 5)
+            if esc_reason in {"timeout", "quota", "network"}:
+                escalation_reason = esc_reason
+                break
+            if esc_reason == "cooldown":
+                continue
+
+            if response.success and response.results:
                 self._put_cache(cache_key, response)
                 return response
+
+        rescue_resp = self._rescue_search(
+            query,
+            stock_code=stock_code,
+            stock_name=stock_name,
+            max_results=5,
+            reason=escalation_reason or "no_usable_news",
+        )
+        if rescue_resp is not None and rescue_resp.success and rescue_resp.results:
+            self._put_cache(cache_key, rescue_resp)
+            return rescue_resp
         
         return SearchResponse(
             query=query,
@@ -4640,6 +4959,7 @@ class SearchService:
         search_count = 0
 
         is_foreign = self._is_foreign_stock(stock_code)
+        is_tw = get_suffix_market(stock_code) == "tw"
         is_index_etf = self.is_index_or_etf(stock_code, stock_name)
 
         if is_foreign:
@@ -4691,6 +5011,63 @@ class SearchService:
                     'query': (
                         f"{effective_name} {stock_code} index sector allocation holdings"
                         if is_index_etf else f"{effective_name} industry competitors market share outlook"
+                    ),
+                    'desc': 'industry analysis',
+                    'tavily_topic': None,
+                    'strict_freshness': False,
+                },
+            ]
+        elif is_tw:
+            search_dimensions = [
+                {
+                    'name': 'latest_news',
+                    'query': f"{stock_name} {stock_code} 台股 最新 新聞 重大訊息",
+                    'desc': 'latest news',
+                    'tavily_topic': 'news',
+                    'strict_freshness': True,
+                },
+                {
+                    'name': 'market_analysis',
+                    'query': f"{stock_name} 法人 目標價 評等 法說會 分析",
+                    'desc': 'analyst research',
+                    'tavily_topic': None,
+                    'strict_freshness': False,
+                },
+                {
+                    'name': 'risk_check',
+                    'query': (
+                        f"{stock_name} 指數走勢 追蹤誤差 淨值 表現"
+                        if is_index_etf else f"{stock_name} 申讓 處分 違規 訴訟 利空 風險"
+                    ),
+                    'desc': 'risk check',
+                    'tavily_topic': None if is_index_etf else 'news',
+                    'strict_freshness': not is_index_etf,
+                },
+                {
+                    'name': 'announcements',
+                    'query': (
+                        f"{stock_name} {stock_code} ETF 公告 成分股 調整"
+                        if is_index_etf else f"{stock_name} {stock_code} 重大訊息 公開資訊觀測站 證交所 櫃買中心"
+                    ),
+                    'desc': 'company announcements',
+                    'tavily_topic': 'news',
+                    'strict_freshness': True,
+                },
+                {
+                    'name': 'earnings',
+                    'query': (
+                        f"{stock_name} 指數成分 淨值 追蹤表現"
+                        if is_index_etf else f"{stock_name} 月營收 財報 法說會 EPS 獲利 年增"
+                    ),
+                    'desc': 'earnings outlook',
+                    'tavily_topic': None,
+                    'strict_freshness': False,
+                },
+                {
+                    'name': 'industry',
+                    'query': (
+                        f"{stock_name} 指數成分股 產業配置 權重"
+                        if is_index_etf else f"{stock_name} 產業 供應鏈 競爭對手 市佔率 前景"
                     ),
                     'desc': 'industry analysis',
                     'tavily_topic': None,
@@ -4781,40 +5158,76 @@ class SearchService:
                 break
             raise_if_stock_cancelled()
             
-            # 选择搜索引擎（轮流使用）
+            # 选择搜索引擎（轮流使用；若无常规渠道但配置了救援渠道，直接走救援）
             available_providers = [p for p in self._providers if p.is_available]
-            if not available_providers:
-                break
-            
-            provider = available_providers[provider_index % len(available_providers)]
-            provider_index += 1
-            
+            provider = (
+                available_providers[provider_index % len(available_providers)]
+                if available_providers
+                else None
+            )
+            if provider is not None:
+                provider_index += 1
+
             request_days = (
                 self.ANALYTICAL_INTEL_LOOKBACK_DAYS
                 if dim['name'] in self.ANALYTICAL_INTEL_DIMENSIONS
                 else search_days
             )
 
-            logger.info(
-                "[IntelSearch] %s: using %s, request window: last %s day(s)",
-                dim['desc'],
-                provider.name,
-                request_days,
-            )
-
-            if isinstance(provider, TavilySearchProvider) and dim.get('tavily_topic'):
-                response = provider.search(
-                    dim['query'],
-                    max_results=provider_max_results,
-                    days=request_days,
-                    topic=dim['tavily_topic'],
+            if provider is not None:
+                logger.info(
+                    "[IntelSearch] %s: using %s, request window: last %s day(s)",
+                    dim['desc'],
+                    provider.name,
+                    request_days,
                 )
+                extra_kwargs: Dict[str, Any] = {}
+                if isinstance(provider, TavilySearchProvider) and dim.get('tavily_topic'):
+                    extra_kwargs["topic"] = dim['tavily_topic']
+                elif isinstance(provider, BraveSearchProvider):
+                    extra_kwargs.update(
+                        self._brave_search_locale(
+                            stock_code,
+                            prefer_chinese=self._should_prefer_chinese_news(stock_code, stock_name),
+                        )
+                    )
+                response, esc_reason = self._run_provider_guarded(
+                    provider,
+                    dim['query'],
+                    provider_max_results,
+                    days=request_days,
+                    **extra_kwargs,
+                )
+                if esc_reason is not None or not response.success or not response.results:
+                    rescue_resp = self._rescue_search(
+                        dim['query'],
+                        stock_code=stock_code,
+                        stock_name=stock_name,
+                        max_results=provider_max_results,
+                        days=request_days,
+                        reason=esc_reason or "no_usable_news",
+                    )
+                    if rescue_resp is not None and rescue_resp.success and rescue_resp.results:
+                        response = rescue_resp
+                        provider_label = rescue_resp.provider
+                    else:
+                        provider_label = provider.name
+                else:
+                    provider_label = provider.name
             else:
-                response = provider.search(
+                rescue_resp = self._rescue_search(
                     dim['query'],
+                    stock_code=stock_code,
+                    stock_name=stock_name,
                     max_results=provider_max_results,
                     days=request_days,
+                    reason="no_primary_provider",
                 )
+                if rescue_resp is None:
+                    break
+                response = rescue_resp
+                provider_label = rescue_resp.provider
+
             raise_if_stock_cancelled()
             if dim['strict_freshness']:
                 filtered_response = self._filter_news_response(
@@ -4822,7 +5235,7 @@ class SearchService:
                     search_days=search_days,
                     max_results=provider_max_results,
                     deduplicate=False,
-                    log_scope=f"{stock_code}:{provider.name}:{dim['name']}",
+                    log_scope=f"{stock_code}:{provider_label}:{dim['name']}",
                 )
             elif dim['name'] in self.ANALYTICAL_INTEL_DIMENSIONS:
                 filtered_response = self._filter_news_response(
@@ -4831,7 +5244,7 @@ class SearchService:
                     max_results=provider_max_results,
                     keep_unknown=True,
                     deduplicate=False,
-                    log_scope=f"{stock_code}:{provider.name}:{dim['name']}",
+                    log_scope=f"{stock_code}:{provider_label}:{dim['name']}",
                 )
             else:
                 filtered_response = self._normalize_and_limit_response(
@@ -4845,11 +5258,11 @@ class SearchService:
                 stock_name=stock_name,
                 prefer_chinese=self._should_prefer_chinese_news(stock_code, stock_name),
                 max_results=len(filtered_response.results),
-                log_scope=f"{stock_code}:{provider.name}:{dim['name']}:rank",
+                log_scope=f"{stock_code}:{provider_label}:{dim['name']}:rank",
             )
             filtered_response = self._filter_ranked_news_for_context(
                 filtered_response,
-                log_scope=f"{stock_code}:{provider.name}:{dim['name']}:admission",
+                log_scope=f"{stock_code}:{provider_label}:{dim['name']}:admission",
             )
             filtered_response = self._deduplicate_news_response(
                 filtered_response,
@@ -5026,38 +5439,61 @@ class SearchService:
         
         # 使用多个关键词模板搜索
         is_foreign = self._is_foreign_stock(stock_code)
-        keywords = self.ENHANCED_SEARCH_KEYWORDS_EN if is_foreign else self.ENHANCED_SEARCH_KEYWORDS
+        is_tw = get_suffix_market(stock_code) == "tw"
+        if is_foreign:
+            keywords = self.ENHANCED_SEARCH_KEYWORDS_EN
+        elif is_tw:
+            keywords = self.ENHANCED_SEARCH_KEYWORDS_TW
+        else:
+            keywords = self.ENHANCED_SEARCH_KEYWORDS
         for i, keyword_template in enumerate(keywords[:max_attempts]):
             query = keyword_template.format(name=stock_name, code=stock_code)
-            
+
             logger.info(f"[EnhancedSearch] Search attempt {i+1}/{max_attempts}: {query}")
-            
+
             # 依次尝试各个搜索引擎
+            escalation_reason: Optional[str] = None
+            attempt_succeeded = False
             for provider in self._providers:
                 if not provider.is_available:
                     continue
-                
-                try:
-                    response = provider.search(query, max_results=3)
-                    
-                    if response.success and response.results:
-                        # 去重并添加结果
-                        for result in response.results:
-                            if result.url not in seen_urls:
-                                seen_urls.add(result.url)
-                                all_results.append(result)
-                                
-                        if provider.name not in successful_providers:
-                            successful_providers.append(provider.name)
-                        
-                        logger.info(f"[EnhancedSearch] {provider.name} returned {len(response.results)} result(s)")
-                        break  # 成功后跳到下一个关键词
-                    else:
-                        logger.debug(f"[EnhancedSearch] {provider.name} returned no results or failed")
-                        
-                except Exception as e:
-                    logger.warning(f"[EnhancedSearch] {provider.name} search exception: {e}")
+
+                response, esc_reason = self._run_provider_guarded(provider, query, 3)
+                if esc_reason in {"timeout", "quota", "network"}:
+                    escalation_reason = esc_reason
+                    break
+                if esc_reason == "cooldown":
                     continue
+
+                if response.success and response.results:
+                    for result in response.results:
+                        if result.url not in seen_urls:
+                            seen_urls.add(result.url)
+                            all_results.append(result)
+
+                    if provider.name not in successful_providers:
+                        successful_providers.append(provider.name)
+
+                    logger.info(f"[EnhancedSearch] {provider.name} returned {len(response.results)} result(s)")
+                    attempt_succeeded = True
+                    break  # 成功后跳到下一个关键词
+                logger.debug(f"[EnhancedSearch] {provider.name} returned no results or failed")
+
+            if not attempt_succeeded:
+                rescue_resp = self._rescue_search(
+                    query,
+                    stock_code=stock_code,
+                    stock_name=stock_name,
+                    max_results=3,
+                    reason=escalation_reason or "no_usable_news",
+                )
+                if rescue_resp is not None and rescue_resp.success and rescue_resp.results:
+                    for result in rescue_resp.results:
+                        if result.url not in seen_urls:
+                            seen_urls.add(result.url)
+                            all_results.append(result)
+                    if rescue_resp.provider not in successful_providers:
+                        successful_providers.append(rescue_resp.provider)
             
             # 短暂延迟避免请求过快
             if i < max_attempts - 1:

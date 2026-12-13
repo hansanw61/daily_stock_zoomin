@@ -1,4 +1,5 @@
 import type { UiLanguage } from '../../i18n/uiText';
+import { withZhTw } from '../../utils/zhTradConverter';
 import type { LLMApiSurface, LLMCapabilityCheck, LLMCapabilityCheckResult, SystemConfigFieldSchema } from '../../types/systemConfig';
 
 export interface LlmChannelEditorLocale {
@@ -119,7 +120,7 @@ export interface LlmChannelEditorLocale {
   saveWarningsTitle: string;
 }
 
-export const LLM_CHANNEL_EDITOR_TEXT: Record<UiLanguage, LlmChannelEditorLocale> = {
+export const LLM_CHANNEL_EDITOR_TEXT: Record<UiLanguage, LlmChannelEditorLocale> = withZhTw<LlmChannelEditorLocale>({
   zh: {
     apiSurfaceOptions: [
       { value: 'chat_completions', label: 'Chat Completions（默认）' },
@@ -492,4 +493,4 @@ export const LLM_CHANNEL_EDITOR_TEXT: Record<UiLanguage, LlmChannelEditorLocale>
     noUnsavedChanges: 'No unsaved changes',
     saveWarningsTitle: 'Post-save Notices',
   },
-};
+});

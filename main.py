@@ -502,6 +502,16 @@ def parse_arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
     )
 
     parser.add_argument(
+        '--prefetch-history',
+        nargs='?',
+        const=300,
+        type=int,
+        default=None,
+        metavar='DAYS',
+        help='为所有关注股票预抓取过去 N 天历史日线到本地数据库（默认 300 天）'
+    )
+
+    parser.add_argument(
         '--webui',
         action='store_true',
         help='启动 Web 管理界面'
@@ -2309,6 +2319,24 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     try:
         # 模式0: 回测
+        if getattr(args, 'prefetch_history', None) is not None:
+            lookback_days = max(30, int(args.prefetch_history))
+            logger.info("Mode: Prefetch historical daily bars (%d days)", lookback_days)
+            target_codes = (
+                [c.strip() for c in args.stocks.split(',') if c.strip()]
+                if getattr(args, 'stocks', None)
+                else list(config.stock_list)
+            )
+            pipeline_cls = _get_stock_analysis_pipeline()
+            pipeline = pipeline_cls(config=config)
+            summary = pipeline.prefetch_history(
+                stock_codes=target_codes,
+                lookback_days=lookback_days,
+                force=bool(getattr(args, 'force_run', False)),
+            )
+            logger.info("History prefetch completed for %d stock(s): %s", len(summary), summary)
+            return 0
+
         if getattr(args, 'backtest', False):
             logger.info("Mode: Backtest")
             from src.services.backtest_service import BacktestService

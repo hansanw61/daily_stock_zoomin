@@ -3209,6 +3209,25 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
 - Use the common Korean or original listed company name when confident; do not invent one.
 - This includes `stock_name`, `trend_prediction`, `operation_advice`, `confidence_level`, nested dashboard text, checklist items, and all narrative summaries.
 """
+        market = detect_market(stock_code) if stock_code else ""
+        if market in ("tw", "hk", "us"):
+            return base_prompt + """
+
+## 輸出語言（最高優先級）
+
+- 所有 JSON 鍵名保持不變。
+- `decision_type` 必須保持為 `buy|hold|sell`。
+- 所有面向使用者的可讀文字欄位（包含 `stock_name`、`trend_prediction`、`operation_advice`、`confidence_level`、儀表板文字、檢查清單與所有分析說明）一律必須使用**繁體中文（台灣常用財經用語）**撰寫，不得輸出簡體字。
+"""
+        if market == "cn":
+            return base_prompt + """
+
+## 输出语言（最高优先级）
+
+- 所有 JSON 键名保持不变。
+- `decision_type` 必须保持为 `buy|hold|sell`。
+- 所有面向用户的人类可读文本值一律使用**简体中文**撰写。
+"""
         return base_prompt + """
 
 ## 输出语言（最高优先级）

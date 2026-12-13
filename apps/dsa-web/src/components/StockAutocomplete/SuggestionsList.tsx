@@ -5,6 +5,7 @@
 import type { CSSProperties } from 'react';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
 import type { UiLanguage } from '../../i18n/uiText';
+import { toTraditionalChinese } from '../../utils/zhTradConverter';
 import type { StockSuggestion } from '../../types/stockIndex';
 import { Badge } from '../common';
 import { cn } from '../../utils/cn';
@@ -102,7 +103,7 @@ function MarketBadge({ market, language }: { market: string; language: UiLanguag
 
   return (
     <Badge variant="default" size="sm" className={cn('min-w-[3rem] justify-center shadow-none', config.className)}>
-      {config.labels[language]}
+      {language === 'en' ? config.labels.en : language === 'zh-TW' ? toTraditionalChinese(config.labels.zh) : config.labels.zh}
     </Badge>
   );
 }
@@ -121,7 +122,7 @@ function MatchTypeBadge({ matchType, language }: { matchType: string; language: 
 
   return (
     <Badge variant="default" size="sm" className={cn('shrink-0 shadow-none', config.className)}>
-      {config.labels[language]}
+      {language === 'en' ? config.labels.en : language === 'zh-TW' ? toTraditionalChinese(config.labels.zh) : config.labels.zh}
     </Badge>
   );
 }

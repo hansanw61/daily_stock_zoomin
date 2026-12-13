@@ -3,6 +3,8 @@ import { useMemo, useId } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Badge, StatusDot } from '../common';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
+import type { UiLanguage } from '../../i18n/uiText';
+import { toTraditionalChinese } from '../../utils/zhTradConverter';
 import type { RunFlowEdge, RunFlowLane, RunFlowNode, RunFlowStatus } from '../../types/runFlow';
 import {
   compactText,
@@ -159,7 +161,7 @@ const EN_EDGE_LABEL_OVERRIDES: Record<string, string> = {
 const getEdgeLabel = (
   label: string | null | undefined,
   t: RunFlowT,
-  language: 'zh' | 'en',
+  language: UiLanguage,
 ): string | null => {
   if (!label) return null;
   if (label === '调用') return t('runFlow.edgeLabel.invoke');
@@ -167,7 +169,7 @@ const getEdgeLabel = (
   if (language === 'en' && Object.hasOwn(EN_EDGE_LABEL_OVERRIDES, label)) {
     return EN_EDGE_LABEL_OVERRIDES[label];
   }
-  return label;
+  return language === 'zh-TW' ? toTraditionalChinese(label) : label;
 };
 
 const metadataString = (node: RunFlowNode, key: string): string | null => {

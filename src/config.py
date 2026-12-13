@@ -1472,6 +1472,10 @@ class Config:
     searxng_base_urls: List[str] = field(default_factory=list)  # SearXNG instance URLs (self-hosted, no quota)
     searxng_public_instances_enabled: bool = False  # Opt in to public discovery when base URLs are absent
     searxng_timeout_seconds: int = 10  # 自建 SearXNG 单次搜索超时（秒）
+    google_search_grounding_enabled: bool = False  # 是否启用 Gemini Grounding with Google Search 救援渠道
+    google_search_grounding_model: str = ""  # 空值时沿用 LITELLM_MODEL 中的 Gemini 模型
+    google_search_daily_limit: int = 100  # Google Grounding 每日调用上限（防账单失控）
+    search_escalation_seconds: int = 10  # 常规搜索渠道卡住超过此秒数时立即切换救援渠道
 
     # === Social Sentiment (US stocks only, api.adanos.org) ===
     social_sentiment_api_key: Optional[str] = None
@@ -2422,6 +2426,16 @@ class Config:
             searxng_public_instances_enabled=searxng_public_instances_enabled,
             searxng_timeout_seconds=parse_env_int(
                 os.getenv('SEARXNG_TIMEOUT_SECONDS'), 10, field_name='SEARXNG_TIMEOUT_SECONDS', minimum=1
+            ),
+            google_search_grounding_enabled=parse_env_bool(
+                os.getenv('GOOGLE_SEARCH_GROUNDING_ENABLED'), False
+            ),
+            google_search_grounding_model=(os.getenv('GOOGLE_SEARCH_GROUNDING_MODEL') or '').strip(),
+            google_search_daily_limit=parse_env_int(
+                os.getenv('GOOGLE_SEARCH_DAILY_LIMIT'), 100, field_name='GOOGLE_SEARCH_DAILY_LIMIT', minimum=1
+            ),
+            search_escalation_seconds=parse_env_int(
+                os.getenv('SEARCH_ESCALATION_SECONDS'), 10, field_name='SEARCH_ESCALATION_SECONDS', minimum=1
             ),
             social_sentiment_api_key=os.getenv('SOCIAL_SENTIMENT_API_KEY') or None,
             social_sentiment_api_url=os.getenv('SOCIAL_SENTIMENT_API_URL', 'https://api.adanos.org').rstrip('/'),
@@ -3756,6 +3770,17 @@ class Config:
         """Whether SearXNG fallback is enabled via self-hosted or public mode."""
         return bool(self.searxng_base_urls) or bool(self.searxng_public_instances_enabled)
 
+    def get_effective_google_grounding_model(self) -> str:
+        """Resolve the Gemini model used by Google Grounding rescue search."""
+        explicit = (self.google_search_grounding_model or "").strip()
+        if explicit:
+            return explicit[len("gemini/"):] if explicit.startswith("gemini/") else explicit
+        primary = (self.litellm_model or "").strip()
+        if primary.startswith("gemini/"):
+            return primary[len("gemini/"):]
+        gemini_name = (self.gemini_model or "").strip()
+        return gemini_name or "gemini-4-hydrogen"
+
     def has_search_capability_enabled(self) -> bool:
         """Whether any search provider is configured or SearXNG fallback is enabled."""
         return bool(
@@ -3766,6 +3791,7 @@ class Config:
             or self.brave_api_keys
             or self.serpapi_keys
             or self.has_searxng_enabled()
+            or (self.google_search_grounding_enabled and self.gemini_api_keys)
         )
 
     def is_agent_available(self) -> bool:

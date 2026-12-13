@@ -4,7 +4,9 @@ import type {
   MarketPhaseValue,
   ReportLanguage,
 } from '../types/analysis';
+import type { UiLanguage } from '../i18n/uiText';
 import { normalizeReportLanguage } from './reportLanguage';
+import { toTraditionalChinese } from './zhTradConverter';
 
 const REQUEST_PHASE_LABELS: Record<ReportLanguage, Record<AnalysisPhase, string>> = {
   zh: {
@@ -77,30 +79,31 @@ const TEXT = {
 
 export const getRequestedPhaseLabel = (
   phase?: AnalysisPhase | null,
-  language?: ReportLanguage | null,
+  language?: ReportLanguage | UiLanguage | null,
 ): string | null => {
   if (!phase) {
     return null;
   }
 
-  const reportLanguage = normalizeReportLanguage(language);
+  const reportLanguage = normalizeReportLanguage(language === 'zh-TW' ? 'zh' : language);
   const label = REQUEST_PHASE_LABELS[reportLanguage][phase];
   if (!label) {
     return null;
   }
 
-  return `${TEXT[reportLanguage].requestPrefix}: ${label}`;
+  const output = `${TEXT[reportLanguage].requestPrefix}: ${label}`;
+  return language === 'zh-TW' ? toTraditionalChinese(output) : output;
 };
 
 export const getMarketPhaseSummaryLabel = (
   summary?: MarketPhaseSummary | null,
-  language?: ReportLanguage | null,
+  language?: ReportLanguage | UiLanguage | null,
 ): string | null => {
   if (!summary) {
     return null;
   }
 
-  const reportLanguage = normalizeReportLanguage(language);
+  const reportLanguage = normalizeReportLanguage(language === 'zh-TW' ? 'zh' : language);
   const phaseLabel = MARKET_PHASE_LABELS[reportLanguage][summary.phase];
   if (!phaseLabel) {
     return null;
@@ -108,8 +111,12 @@ export const getMarketPhaseSummaryLabel = (
 
   const market = (summary.market || '').trim().toUpperCase();
   const value = market ? `${market} · ${phaseLabel}` : phaseLabel;
-  return `${TEXT[reportLanguage].finalPrefix}: ${value}`;
+  const output = `${TEXT[reportLanguage].finalPrefix}: ${value}`;
+  return language === 'zh-TW' ? toTraditionalChinese(output) : output;
 };
 
-export const getPartialBarLabel = (language?: ReportLanguage | null): string =>
-  TEXT[normalizeReportLanguage(language)].partialBar;
+export const getPartialBarLabel = (language?: ReportLanguage | UiLanguage | null): string => {
+  const reportLanguage = normalizeReportLanguage(language === 'zh-TW' ? 'zh' : language);
+  const output = TEXT[reportLanguage].partialBar;
+  return language === 'zh-TW' ? toTraditionalChinese(output) : output;
+};

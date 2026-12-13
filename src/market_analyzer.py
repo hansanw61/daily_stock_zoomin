@@ -2652,6 +2652,7 @@ Output the report content directly, no extra commentary.
         return f"""你是一位专业的{self._get_market_scope_name('zh')}分析师，请根据以下数据生成一份结构化的{self._get_market_scope_name('zh')}大盘复盘报告。
 
 【重要】输出要求：
+- **【語言要求（最高優先級）】所有大盤類分析的正文、標題、市場總結、觀點與操作建議一律必須使用繁體中文（台灣常用財經用語）撰寫，不得輸出簡體字（末尾 JSON 結構化附錄的鍵名保持原樣）。**
 - 正文必须输出纯 Markdown 文本格式
 - 正文禁止输出 JSON、禁止输出代码块；唯一例外是报告末尾按要求输出的【结构化数据附录】JSON 代码块
 - emoji 仅在标题处少量使用（每个标题最多1个）

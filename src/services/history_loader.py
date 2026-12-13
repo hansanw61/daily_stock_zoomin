@@ -238,6 +238,75 @@ def load_history_df(
         fallback_kwargs["analysis_target"] = analysis_target
 
     def _run_network_fetch(manager_obj: Any) -> Tuple[Optional[pd.DataFrame], str]:
+        # Incremental fast path when local DB already has sufficient history tail
+        if db_df is not None and not db_df.empty and db_latest_date > date.min:
+            from src.services.incremental_history_sync import (
+                compute_incremental_start_date,
+                detect_adjustment_drift,
+                merge_and_recompute_indicators,
+            )
+
+            local_records = db_df.to_dict(orient="records")
+            inc_start = compute_incremental_start_date(local_records, end)
+            if inc_start is not None:
+                try:
+                    inc_df, inc_source = manager_obj.get_daily_data(
+                        stock_code,
+                        start_date=inc_start.isoformat(),
+                        end_date=end.isoformat(),
+                        **fallback_kwargs,
+                    )
+                    if inc_df is not None and not inc_df.empty and "date" in inc_df.columns:
+                        parsed_dates = pd.to_datetime(inc_df["date"], errors="coerce").dt.date
+                        if bool((parsed_dates.notna() & (parsed_dates > end)).any()):
+                            inc_df = inc_df[
+                                parsed_dates.isna() | (parsed_dates <= end)
+                            ].reset_index(drop=True)
+                    if inc_df is not None and not inc_df.empty:
+                        # If the provider already returned a full window (e.g. ignores start_date)
+                        # or returned no overlapping dates with local_records, return it directly
+                        # without issuing a duplicate network call.
+                        local_dates = {
+                            pd.to_datetime(r.get("date"), errors="coerce").date()
+                            for r in local_records
+                            if r.get("date") is not None
+                        }
+                        remote_dates = (
+                            set(pd.to_datetime(inc_df["date"], errors="coerce").dt.date.dropna())
+                            if "date" in inc_df.columns
+                            else set()
+                        )
+                        has_overlap = bool(local_dates & remote_dates)
+                        if not has_overlap or len(inc_df) >= min(days, 20):
+                            return inc_df, inc_source
+                        if not detect_adjustment_drift(local_records, inc_df):
+                            merged_full = merge_and_recompute_indicators(
+                                local_records,
+                                inc_df,
+                                tail_only=False,
+                                indicator_lookback=0,
+                            )
+                            try:
+                                tail_to_save = merge_and_recompute_indicators(
+                                    local_records, inc_df, tail_only=True
+                                )
+                                get_db().save_daily_data(tail_to_save, normalized_code, inc_source)
+                            except Exception as save_exc:
+                                logger.debug(
+                                    "load_history_df(%s): incremental DB write skipped: %s",
+                                    stock_code,
+                                    save_exc,
+                                )
+                            return merged_full, inc_source
+                except CancelledError:
+                    raise
+                except Exception as inc_exc:
+                    logger.debug(
+                        "load_history_df(%s): incremental fetch failed (%s), falling back to full fetch",
+                        stock_code,
+                        inc_exc,
+                    )
+
         fetched_df, fetched_source = manager_obj.get_daily_data(
             stock_code,
             end_date=end.isoformat(),

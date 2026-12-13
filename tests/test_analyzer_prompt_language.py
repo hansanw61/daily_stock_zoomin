@@ -213,6 +213,25 @@ class EnglishStockPromptTemplateTestCase(unittest.TestCase):
         self.assertEqual(markers["quote"], "## 📈 Technical Data")
         self.assertEqual(markers["news_context"], "## 📰 News Intelligence")
 
+    def test_market_specific_traditional_vs_simplified_chinese_prompts(self) -> None:
+        analyzer = _make_analyzer(legacy=True)
+        for code in ("2330.TW", "hk01810", "AAPL"):
+            prompt = analyzer._get_analysis_system_prompt("zh", stock_code=code)
+            self.assertIn("繁體中文", prompt)
+            self.assertIn("不得輸出簡體字", prompt)
+
+        cn_prompt = analyzer._get_analysis_system_prompt("zh", stock_code="600519")
+        self.assertIn("简体中文", cn_prompt)
+        self.assertNotIn("不得輸出簡體字", cn_prompt)
+
+    def test_market_review_prompt_requires_traditional_chinese(self) -> None:
+        from src.market_analyzer import MarketAnalyzer, MarketOverview
+
+        ma = MarketAnalyzer(region="cn")
+        prompt = ma._build_review_prompt(MarketOverview(date="2026-12-12"), [])
+        self.assertIn("繁體中文", prompt)
+        self.assertIn("不得輸出簡體字", prompt)
+
 
 class EnglishAnalyzeMessagesTestCase(unittest.TestCase):
     def test_analyze_sends_english_messages_for_ollama_model(self) -> None:

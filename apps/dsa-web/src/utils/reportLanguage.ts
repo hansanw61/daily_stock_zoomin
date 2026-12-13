@@ -1,4 +1,6 @@
 import type { ReportLanguage } from '../types/analysis';
+import type { UiLanguage } from '../i18n/uiText';
+import { deepToTraditionalChinese } from './zhTradConverter';
 
 export const normalizeReportLanguage = (value?: string | null): ReportLanguage =>
   value === 'en' ? 'en' : value === 'ko' ? 'ko' : 'zh';
@@ -291,4 +293,20 @@ const REPORT_TEXT = {
   },
 } as const;
 
-export const getReportText = (language?: string | null) => REPORT_TEXT[normalizeReportLanguage(language)];
+const REPORT_TEXT_ZH_TW = {
+  ...deepToTraditionalChinese(REPORT_TEXT.zh),
+  fearGreedIndex: '恐慌貪婪指數',
+  refresh: '重新整理',
+  openLink: '前往',
+};
+
+export const getReportText = (language?: string | null, uiLanguage?: UiLanguage) => {
+  if (uiLanguage === 'en') {
+    return REPORT_TEXT.en;
+  }
+  const normalized = normalizeReportLanguage(language);
+  if (uiLanguage === 'zh-TW' && normalized === 'zh') {
+    return REPORT_TEXT_ZH_TW;
+  }
+  return REPORT_TEXT[normalized];
+};

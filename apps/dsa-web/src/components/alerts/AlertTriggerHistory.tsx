@@ -6,6 +6,7 @@ import type { UiLanguage } from '../../i18n/uiText';
 import type { AlertTriggerItem } from '../../types/alerts';
 import { formatDateTime } from '../../utils/format';
 import { getMarketPhaseSummaryLabel } from '../../utils/marketPhase';
+import { withZhTw } from '../../utils/zhTradConverter';
 
 const TEXT: Record<UiLanguage, {
   title: string;
@@ -26,7 +27,7 @@ const TEXT: Record<UiLanguage, {
     reason: string;
   };
   statusLabels: Record<string, string>;
-}> = {
+}> = withZhTw({
   zh: {
     title: '触发历史',
     subtitle: '评估记录',
@@ -77,7 +78,7 @@ const TEXT: Record<UiLanguage, {
       failed: 'Failed',
     },
   },
-};
+});
 
 function statusVariant(status: string): 'success' | 'warning' | 'danger' | 'default' {
   if (status === 'triggered') return 'success';

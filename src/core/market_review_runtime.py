@@ -106,6 +106,18 @@ def build_market_review_runtime(
                 False,
             ),
             searxng_timeout_seconds=getattr(config, "searxng_timeout_seconds", None),
+            google_grounding_keys=(
+                getattr(config, "gemini_api_keys", None)
+                if getattr(config, "google_search_grounding_enabled", False)
+                else None
+            ),
+            google_grounding_model=(
+                config.get_effective_google_grounding_model()
+                if hasattr(config, "get_effective_google_grounding_model")
+                else None
+            ),
+            google_grounding_daily_limit=getattr(config, "google_search_daily_limit", 100),
+            search_escalation_seconds=getattr(config, "search_escalation_seconds", 10),
             news_max_age_days=getattr(config, "news_max_age_days", 3),
             news_strategy_profile=getattr(config, "news_strategy_profile", "short"),
         )

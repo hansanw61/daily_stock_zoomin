@@ -1,7 +1,8 @@
 import type { SetupStatusResponse, SystemConfigCategory } from '../types/systemConfig';
 import type { UiLanguage } from '../i18n/uiText';
+import { toTraditionalChinese, withZhTw } from './zhTradConverter';
 
-const categoryTitleMap: Record<UiLanguage, Record<SystemConfigCategory, string>> = {
+const categoryTitleMap: Record<UiLanguage, Record<SystemConfigCategory, string>> = withZhTw<Record<SystemConfigCategory, string>>({
   zh: {
   base: '基础设置',
   data_source: '数据源',
@@ -22,9 +23,9 @@ const categoryTitleMap: Record<UiLanguage, Record<SystemConfigCategory, string>>
     backtest: 'Backtest',
     uncategorized: 'Other',
   },
-};
+});
 
-const categoryDescriptionMap: Record<UiLanguage, Partial<Record<SystemConfigCategory, string>>> = {
+const categoryDescriptionMap: Record<UiLanguage, Partial<Record<SystemConfigCategory, string>>> = withZhTw<Partial<Record<SystemConfigCategory, string>>>({
   zh: {
   base: '管理自选股与基础运行参数。',
   data_source: '管理行情数据源与优先级策略。',
@@ -45,7 +46,7 @@ const categoryDescriptionMap: Record<UiLanguage, Partial<Record<SystemConfigCate
     backtest: 'Manage backtest switches, evaluation windows, and engine parameters.',
     uncategorized: 'Other uncategorized settings.',
   },
-};
+});
 
 const fieldTitleMap: Record<string, string> = {
   STOCK_LIST: '自选股列表',
@@ -616,25 +617,37 @@ export function getFieldOptionLabel(
 
   const byValue = map[normalizeOptionToken(value)];
   if (byValue) {
-    return byValue;
+    return locale === 'zh-TW' ? toTraditionalChinese(byValue) : byValue;
   }
 
   if (fallbackLabel) {
     const byLabel = map[normalizeOptionToken(fallbackLabel)];
     if (byLabel) {
-      return byLabel;
+      return locale === 'zh-TW' ? toTraditionalChinese(byLabel) : byLabel;
     }
   }
 
-  return fallbackLabel ?? value;
+  const resolved = fallbackLabel ?? value;
+  return locale === 'zh-TW' ? toTraditionalChinese(resolved) : resolved;
 }
 
-/** Show the English setup-check texts the API sends when the UI is in English. */
+/** Show localized setup-check texts for the active UI language. */
 export function localizeSetupStatus(
   status: SetupStatusResponse | null,
   locale: UiLanguage,
 ): SetupStatusResponse | null {
-  if (!status || locale !== 'en') return status;
+  if (!status || locale === 'zh') return status;
+  if (locale === 'zh-TW') {
+    return {
+      ...status,
+      checks: status.checks.map((check) => ({
+        ...check,
+        title: toTraditionalChinese(check.title),
+        message: toTraditionalChinese(check.message),
+        nextStep: check.nextStep ? toTraditionalChinese(check.nextStep) : check.nextStep,
+      })),
+    };
+  }
   return {
     ...status,
     checks: status.checks.map((check) => ({
