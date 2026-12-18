@@ -5,6 +5,7 @@ import { DashboardPanelHeader, DashboardStateBlock } from '../dashboard';
 import { StockBarItemComponent } from './StockBarItem';
 import type { StockBarItem as StockBarItemType } from '../../types/analysis';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
+import { isMarketReviewHistoryCode } from '../../utils/marketReviewRegion';
 
 interface StockBarProps {
   items: StockBarItemType[];
@@ -32,7 +33,7 @@ export const StockBar: React.FC<StockBarProps> = ({
   className = '',
 }) => {
   const { t } = useUiLanguage();
-  const isMarketReview = (code: string) => code === 'MARKET';
+  const isMarketReview = (code: string) => isMarketReviewHistoryCode(code);
   const [selectedCodes, setSelectedCodes] = useState<Set<string>>(new Set());
   const selectAllRef = useRef<HTMLInputElement>(null);
   const selectAllId = useId();

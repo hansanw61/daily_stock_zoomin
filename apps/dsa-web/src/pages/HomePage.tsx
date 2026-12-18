@@ -20,6 +20,15 @@ import { StockHistoryTrendDrawer } from '../components/history';
 import { ReportMarkdownDrawer } from '../components/report/ReportMarkdownDrawer';
 import { MarketReviewReportView } from '../components/report/MarketReviewReportView';
 import { MarketReviewRegionSelector } from '../components/market-review/MarketReviewRegionSelector';
+import {
+  MarketReviewQuickSwitcher,
+  type MarketReviewQuickEntry,
+} from '../components/market-review/MarketReviewQuickSwitcher';
+import {
+  QUICK_MARKET_REVIEW_REGIONS,
+  getMarketReviewRegionFromCode,
+  isMarketReviewHistoryCode,
+} from '../utils/marketReviewRegion';
 import { ReportSummary } from '../components/report/ReportSummary';
 import { StrategyPickerMenu } from '../components/strategy';
 import { RunFlowPanel } from '../components/run-flow';
@@ -237,7 +246,7 @@ async function getTodayAnalysisItems(dateKey: string): Promise<StockBarItem[]> {
 
     loadedRecordCount += response.items.length;
     for (const item of response.items) {
-      if (item.stockCode === 'MARKET' || item.reportType === 'market_review') {
+      if (isMarketReviewHistoryCode(item.stockCode) || item.reportType === 'market_review') {
         continue;
       }
       items.push(toStockBarItemFromHistoryItem(item));
@@ -740,7 +749,7 @@ const HomePage: React.FC = () => {
     const codesByNormalized = new Map<string, string>();
     for (const code of watchlistState.watchlistCodes) {
       const key = getWatchlistCodeKey(code);
-      if (!key || key === 'MARKET' || codesByNormalized.has(key)) {
+      if (!key || isMarketReviewHistoryCode(key) || codesByNormalized.has(key)) {
         continue;
       }
       codesByNormalized.set(key, code);
@@ -751,7 +760,7 @@ const HomePage: React.FC = () => {
   const stockBarItemByCode = useMemo(() => {
     const itemsByCode = new Map<string, StockBarItem>();
     for (const item of stockBarItems) {
-      if (item.stockCode === 'MARKET') {
+      if (isMarketReviewHistoryCode(item.stockCode)) {
         continue;
       }
       const key = getStockCodeKey(item.stockCode, item.assetType);
@@ -942,7 +951,7 @@ const HomePage: React.FC = () => {
 
     const rawCode = pendingDeepLink.code.trim();
     const requestToken = pendingDeepLink.token;
-    if (!rawCode || rawCode.toUpperCase() === 'MARKET') {
+    if (!rawCode || isMarketReviewHistoryCode(rawCode)) {
       setPendingDeepLink(null);
       return undefined;
     }
@@ -952,7 +961,7 @@ const HomePage: React.FC = () => {
     const isFallbackIndexOnly = isStockIndexFallback && FALLBACK_INDEX_ONLY_CODE_RE.test(rawCode);
     const identity = isFallbackExchangeQualified ? null : getWatchlistCodeIdentity(rawCode);
     const targetKey = identity?.key ?? '';
-    if (!isFallbackExchangeQualified && (!targetKey || targetKey === 'MARKET')) {
+    if (!isFallbackExchangeQualified && (!targetKey || isMarketReviewHistoryCode(targetKey))) {
       setPendingDeepLink(null);
       return undefined;
     }
@@ -961,7 +970,7 @@ const HomePage: React.FC = () => {
       item: { stockCode: string; reportType?: string | null; assetType?: AssetAwareAssetType | null },
       allowSingleBackendMatch = false,
     ): boolean => {
-      if (item.stockCode === 'MARKET' || item.reportType === 'market_review') {
+      if (isMarketReviewHistoryCode(item.stockCode) || item.reportType === 'market_review') {
         return false;
       }
       if (isFallbackIndexOnly) {
@@ -1327,7 +1336,7 @@ const HomePage: React.FC = () => {
     [refreshMarketReviewHistory, scrollMarketReviewFeedbackIntoView, stopMarketReviewPolling],
   );
 
-  const handleTriggerMarketReview = useCallback(async () => {
+  const handleTriggerMarketReview = useCallback(async (overrideRegions?: MarketReviewRegion[]) => {
     cancelPendingDeepLink();
     setSamplePreviewOpen(false);
     setIsSubmittingMarketReview(true);
@@ -1336,7 +1345,7 @@ const HomePage: React.FC = () => {
     try {
       const result = await analysisApi.triggerMarketReview({
         sendNotification: notify,
-        regions: marketReviewRegionOverride,
+        regions: overrideRegions ?? marketReviewRegionOverride,
       });
       stopMarketReviewPolling();
       setMarketReviewNotice(null);
@@ -1504,7 +1513,7 @@ const HomePage: React.FC = () => {
   const todayAnalysisItems = useMemo(() => {
     const itemsById = new Map<number, StockBarItem>();
     const addItem = (item: StockBarItem) => {
-      if (item.stockCode === 'MARKET' || item.reportType === 'market_review') {
+      if (isMarketReviewHistoryCode(item.stockCode) || item.reportType === 'market_review') {
         return;
       }
       if (getShanghaiDateKey(item.lastAnalysisTime) !== todayDateKey) {
@@ -1702,8 +1711,44 @@ const HomePage: React.FC = () => {
   // 条件（原判据 mergedStockBarItems.length === 0）。本分支已用按日回看替换该栏、
   // mergedStockBarItems 不复存在，这里用同一判据的等价表达：非大盘个股栏为空，
   // 且没有可进入的大盘复盘。显示条件本身不变。
+  const marketReviewEntries = useMemo<MarketReviewQuickEntry[]>(() => {
+    const latestByRegion = new Map<MarketReviewRegion, HistoryItem>();
+    for (const item of marketReviewHistoryItems) {
+      const region = getMarketReviewRegionFromCode(item.stockCode) ?? 'cn';
+      if (!latestByRegion.has(region)) {
+        latestByRegion.set(region, item);
+      }
+    }
+
+    const orderedRegions: MarketReviewRegion[] = [...QUICK_MARKET_REVIEW_REGIONS];
+    for (const region of latestByRegion.keys()) {
+      if (!orderedRegions.includes(region)) {
+        orderedRegions.push(region);
+      }
+    }
+
+    return orderedRegions.map((region) => {
+      const item = latestByRegion.get(region);
+      return item
+        ? {
+            region,
+            recordId: item.id,
+            name: item.stockName || t('home.marketReview'),
+            createdAt: item.createdAt,
+          }
+        : { region };
+    });
+  }, [marketReviewHistoryItems, t]);
+
+  const handleTriggerMarketReviewRegion = useCallback(
+    (region: MarketReviewRegion) => {
+      void handleTriggerMarketReview([region]);
+    },
+    [handleTriggerMarketReview],
+  );
+
   const hasLegacyHistoryEntries = useMemo(
-    () => marketReviewEntry !== null || stockBarItems.some((item) => item.stockCode !== 'MARKET'),
+    () => marketReviewEntry !== null || stockBarItems.some((item) => !isMarketReviewHistoryCode(item.stockCode)),
     [marketReviewEntry, stockBarItems],
   );
 
@@ -1741,6 +1786,9 @@ const HomePage: React.FC = () => {
           onDailyHistoryDateChange={setDailyHistoryDate}
           dailyHistoryScrollMemory={dailyHistoryScrollMemory}
           marketReviewEntry={marketReviewEntry}
+          marketReviewEntries={marketReviewEntries}
+          onTriggerMarketReviewRegion={handleTriggerMarketReviewRegion}
+          isSubmittingMarketReview={isSubmittingMarketReview}
           className="flex-1"
         />
       </div>
@@ -1758,7 +1806,10 @@ const HomePage: React.FC = () => {
       isLoadingTodayAnalysisItems,
       isStockIndexReady,
       isTaskPanelCollapsed,
+      isSubmittingMarketReview,
       marketReviewEntry,
+      marketReviewEntries,
+      handleTriggerMarketReviewRegion,
       todayAnalysisLoadFailed,
       openTaskRunFlow,
       selectedReport?.meta.id,
@@ -1996,12 +2047,21 @@ const HomePage: React.FC = () => {
             ) : null}
 
             {marketReviewReport ? (
-              <MarketReviewReportView
-                content={marketReviewReport}
-                payload={marketReviewPayload}
-                reportLanguage={liveMarketReviewLanguage}
-                className="mb-3"
-              />
+              <div className="mb-3 space-y-3">
+                <MarketReviewQuickSwitcher
+                  entries={marketReviewEntries}
+                  selectedRecordId={selectedReport?.meta.id ?? null}
+                  isSubmitting={isSubmittingMarketReview}
+                  variant="bar"
+                  onSelectRecord={handleHistoryItemClick}
+                  onTriggerRegion={handleTriggerMarketReviewRegion}
+                />
+                <MarketReviewReportView
+                  content={marketReviewReport}
+                  payload={marketReviewPayload}
+                  reportLanguage={liveMarketReviewLanguage}
+                />
+              </div>
             ) : null}
 
             {error ? (
@@ -2017,7 +2077,19 @@ const HomePage: React.FC = () => {
               </div>
             ) : !marketReviewReport && selectedReport ? (
               <div className={isHistoryTrendOpen ? 'max-w-6xl space-y-4 pb-8' : 'max-w-4xl space-y-4 pb-8'}>
-                <div className="flex flex-wrap items-center justify-end gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {isMarketReviewHistoryReport ? (
+                    <MarketReviewQuickSwitcher
+                      entries={marketReviewEntries}
+                      selectedRecordId={selectedReport.meta.id ?? null}
+                      activeRegion={getMarketReviewRegionFromCode(selectedReport.meta.stockCode)}
+                      isSubmitting={isSubmittingMarketReview}
+                      variant="bar"
+                      onSelectRecord={handleHistoryItemClick}
+                      onTriggerRegion={handleTriggerMarketReviewRegion}
+                    />
+                  ) : <div />}
+                  <div className="flex flex-wrap items-center justify-end gap-2">
                   {!isMarketReviewHistoryReport ? (
                     <>
                       <Button
@@ -2083,6 +2155,7 @@ const HomePage: React.FC = () => {
                     </svg>
                     {t('home.fullReport')}
                   </Button>
+                  </div>
                 </div>
                 {isHistoryTrendOpen ? (
                   <StockHistoryTrendDrawer

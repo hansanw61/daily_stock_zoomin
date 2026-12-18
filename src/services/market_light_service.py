@@ -9,7 +9,11 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy import desc
 
-from src.core.market_review import MARKET_REVIEW_HISTORY_CODE, MARKET_REVIEW_REPORT_TYPE
+from src.core.market_review import (
+    ALL_MARKET_REVIEW_HISTORY_CODES,
+    MARKET_REVIEW_HISTORY_CODE,
+    MARKET_REVIEW_REPORT_TYPE,
+)
 from src.market_analyzer import MarketAnalyzer
 from src.schemas.market_light import MarketLightSnapshot
 from src.storage import AnalysisHistory, DatabaseManager
@@ -72,7 +76,7 @@ def load_previous_snapshot(
         query = (
             session.query(AnalysisHistory)
             .filter(
-                AnalysisHistory.code == MARKET_REVIEW_HISTORY_CODE,
+                AnalysisHistory.code.in_(ALL_MARKET_REVIEW_HISTORY_CODES),
                 AnalysisHistory.report_type == MARKET_REVIEW_REPORT_TYPE,
             )
             .order_by(desc(AnalysisHistory.created_at), desc(AnalysisHistory.id))

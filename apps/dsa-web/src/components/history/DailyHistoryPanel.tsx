@@ -5,6 +5,11 @@ import { historyApi } from '../../api/history';
 import { Badge } from '../common';
 import { DashboardStateBlock } from '../dashboard';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
+import {
+  MarketReviewQuickSwitcher,
+  type MarketReviewQuickEntry,
+} from '../market-review/MarketReviewQuickSwitcher';
+import type { MarketReviewRegion } from '../../utils/marketReviewRegion';
 import type { DailyHistoryItem } from '../../types/analysis';
 import { getSentimentColor } from '../../types/analysis';
 import { getTodayInShanghai } from '../../utils/format';
@@ -41,6 +46,9 @@ interface DailyHistoryPanelProps {
    * 换成按日列表后由 HomePage 传入最新复盘，保住「重开已保存复盘」的入口。
    */
   marketReviewEntry?: { id: number; name: string; createdAt?: string } | null;
+  marketReviewEntries?: readonly MarketReviewQuickEntry[];
+  onTriggerMarketReviewRegion?: (region: MarketReviewRegion) => void;
+  isSubmittingMarketReview?: boolean;
   className?: string;
 }
 
@@ -76,6 +84,9 @@ const DailyHistoryPanel: React.FC<DailyHistoryPanelProps> = ({
   onDateKeyChange,
   scrollMemory: controlledScrollMemory,
   marketReviewEntry = null,
+  marketReviewEntries,
+  onTriggerMarketReviewRegion,
+  isSubmittingMarketReview = false,
   className = '',
 }) => {
   const { t } = useUiLanguage();
@@ -108,7 +119,19 @@ const DailyHistoryPanel: React.FC<DailyHistoryPanelProps> = ({
         />
       </div>
       <p className="text-[10px] leading-snug text-muted-text">{t('historyDaily.tzHint')}</p>
-      {marketReviewEntry ? (
+      {marketReviewEntries && marketReviewEntries.length > 0 ? (
+        <div className="space-y-1">
+          <p className="text-[11px] font-medium text-secondary-text">{t('home.marketReview')}</p>
+          <MarketReviewQuickSwitcher
+            entries={marketReviewEntries}
+            selectedRecordId={selectedRecordId}
+            isSubmitting={isSubmittingMarketReview}
+            variant="grid"
+            onSelectRecord={onSelectRecord}
+            onTriggerRegion={onTriggerMarketReviewRegion}
+          />
+        </div>
+      ) : marketReviewEntry ? (
         <button
           type="button"
           data-testid={`daily-history-market-entry-${marketReviewEntry.id}`}

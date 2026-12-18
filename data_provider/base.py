@@ -679,6 +679,12 @@ class DataFetcherManager:
         "FinnhubFetcher": {"us"},
         "AlphaVantageFetcher": {"us"},
     }
+    _CHIP_MARKET_FETCHER_SUPPORT = {
+        "AkshareFetcher": {"cn"},
+        "TushareFetcher": {"cn"},
+        "MiaoxiangFetcher": {"cn"},
+        "YfinanceFetcher": {"cn", "hk", "us", "jp", "kr", "tw"},
+    }
     _daily_source_health = CircuitBreaker(failure_threshold=3, cooldown_seconds=300.0)
     _CN_INDEX_DAILY_SOURCE_ORDER = (
         "TencentFetcher",
@@ -3215,28 +3221,23 @@ class DataFetcherManager:
         """Shortcut kept for backward-compat with A-share general loop."""
         return self._supplement_quote(stock_code, primary_quote, "LongbridgeFetcher")
 
-    def get_chip_distribution(self, stock_code: str):
+    def get_chip_distribution(self, stock_code: str, *, inferred_shares: Optional[float] = None):
         """
-        获取筹码分布数据（带熔断和多数据源降级）
+        获取筹码分布数据（带熔断、市场路由、多数据源降级与本地 CYQ 兜底）
 
         策略：
         1. 检查配置开关
-        2. 检查熔断器状态
-        3. 依次尝试多个数据源：数据源优先级与获取daily的数据优先级一致
-        4. 所有数据源失败则返回 None（降级兜底）
-
-        Args:
-            stock_code: 股票代码
-
-        Returns:
-            ChipDistribution 对象，失败则返回 None
+        2. 按市场过滤内置数据源（非 A 股不误打 CN 专属接口）
+        3. 检查熔断器状态
+        4. 依次尝试多个数据源
+        5. 所有数据源失败且具备有效流通股本时，尝试本地 DB 日线 CYQ 算法兜底
         """
         # Normalize code (strip SH/SZ prefix etc.)
         stock_code = normalize_stock_code(stock_code)
+        market = _market_tag(stock_code)
 
-        # Current chip-distribution providers are CN-only. Never submit an
-        # Australian symbol to a provider that may strip or misread its suffix.
-        if is_suffix_market_symbol(stock_code, "au"):
+        # Current chip-distribution providers never accept Australian symbols.
+        if market == "au":
             return None
 
         from .realtime_types import get_chip_circuit_breaker
@@ -3259,6 +3260,10 @@ class DataFetcherManager:
                 continue
 
             fetcher_name = fetcher.name
+            supported_markets = self._CHIP_MARKET_FETCHER_SUPPORT.get(fetcher_name)
+            if supported_markets is not None and market not in supported_markets:
+                continue
+
             # 动态生成熔断器的 key，例如 "TushareFetcher" -> "tushare_chip"
             source_key = f"{fetcher_name.replace('Fetcher', '').lower()}_chip"
 
@@ -3333,6 +3338,40 @@ class DataFetcherManager:
                 logger.warning(f"[chip distribution] {fetcher_name} failed to fetch {stock_code}: {e}")
                 circuit_breaker.record_failure(source_key, str(e))
                 continue
+
+        if inferred_shares is not None and inferred_shares > 0 and not _is_etf_code(stock_code):
+            try:
+                from datetime import date as _date, timedelta as _timedelta
+                import pandas as _pd
+                from .cyq_calculator import compute_cyq_chip_distribution
+                from src.services.history_loader import _select_best_bars, get_frozen_target_date
+                from src.storage import get_db
+
+                end_dt = get_frozen_target_date() or _date.today()
+                start_dt = end_dt - _timedelta(days=340)
+                db = get_db()
+                _, bars = _select_best_bars(db, stock_code, start_dt, end_dt)
+                if bars and len(bars) >= 20:
+                    local_df = _pd.DataFrame([bar.to_dict() for bar in bars])
+                    local_chip = compute_cyq_chip_distribution(
+                        local_df,
+                        shares=inferred_shares,
+                        code=stock_code,
+                        source="local_cyq",
+                    )
+                    if _is_meaningful_chip_distribution(local_chip):
+                        record_provider_run(
+                            data_type="chip",
+                            provider="LocalCYQ",
+                            operation="get_chip_distribution",
+                            success=True,
+                            latency_ms=1,
+                            record_count=1,
+                        )
+                        logger.info(f"[chip distribution] {stock_code} computed via local CYQ fallback")
+                        return local_chip
+            except Exception as exc:
+                logger.debug("[chip distribution] local CYQ fallback failed for %s: %s", stock_code, exc)
 
         logger.warning(f"[chip distribution] {stock_code} all sources failed")
         return None

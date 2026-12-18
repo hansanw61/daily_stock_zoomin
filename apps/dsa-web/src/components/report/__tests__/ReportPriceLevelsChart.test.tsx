@@ -943,4 +943,80 @@ describe('ReportPriceLevelsChart helpers & component', () => {
     expect(screen.getAllByText(/unadjusted prices/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByTestId('quant-subpanel-macd')).toHaveTextContent(/unadjusted prices/i);
   });
+
+  it('expands chart via button/double-click and restores via restore button, Escape, double-click, or backdrop', () => {
+    const bars = Array.from({ length: 20 }, (_, i) => ({
+      date: `2026-10-${String(i + 1).padStart(2, '0')}`,
+      open: 100 + i,
+      high: 103 + i,
+      low: 98 + i,
+      close: 101 + i,
+    }));
+    const onCollapse = vi.fn();
+
+    render(
+      <ReportPriceLevelsChart
+        bars={bars}
+        strategy={{ idealBuy: '110', stopLoss: '102', takeProfit: '125' }}
+        language="zh"
+        onCollapse={onCollapse}
+      />,
+    );
+
+    expect(screen.queryByTestId('price-levels-chart-modal')).not.toBeInTheDocument();
+
+    // 1. Expand button opens modal & locks body scroll
+    fireEvent.click(screen.getByRole('button', { name: '放大' }));
+    expect(screen.getByTestId('price-levels-chart-modal')).toBeInTheDocument();
+    expect(document.body.style.overflow).toBe('hidden');
+
+    // 2. Restore button closes modal & restores body scroll
+    fireEvent.click(screen.getByRole('button', { name: '恢复' }));
+    expect(screen.queryByTestId('price-levels-chart-modal')).not.toBeInTheDocument();
+    expect(document.body.style.overflow).toBe('');
+
+    // 3. Double-click canvas expands, double-click inside modal restores
+    fireEvent.doubleClick(screen.getByTestId('price-levels-chart-canvas'));
+    expect(screen.getByTestId('price-levels-chart-modal')).toBeInTheDocument();
+    fireEvent.doubleClick(screen.getByTestId('price-levels-chart-canvas'));
+    expect(screen.queryByTestId('price-levels-chart-modal')).not.toBeInTheDocument();
+
+    // 4. Escape key closes modal
+    fireEvent.click(screen.getByRole('button', { name: '放大' }));
+    expect(screen.getByTestId('price-levels-chart-modal')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('price-levels-chart-modal')).not.toBeInTheDocument();
+
+    // 5. Clicking backdrop closes modal
+    fireEvent.click(screen.getByRole('button', { name: '放大' }));
+    const modal = screen.getByTestId('price-levels-chart-modal');
+    fireEvent.click(modal);
+    expect(screen.queryByTestId('price-levels-chart-modal')).not.toBeInTheDocument();
+
+    // 6. Collapse button calls onCollapse
+    fireEvent.click(screen.getByRole('button', { name: '收回' }));
+    expect(onCollapse).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps active sub-panel visible inside the expanded modal overlay', () => {
+    const bars = Array.from({ length: 30 }, (_, i) => ({
+      date: `2026-10-${String(i + 1).padStart(2, '0')}`,
+      open: 100 + i,
+      high: 104 + i,
+      low: 97 + i,
+      close: 101 + i,
+    }));
+
+    render(<ReportPriceLevelsChart bars={bars} language="en" />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'RSI(14)' }));
+    expect(screen.getByTestId('quant-subpanel-rsi')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand' }));
+    const modal = screen.getByTestId('price-levels-chart-modal');
+    expect(modal).toContainElement(screen.getByTestId('quant-subpanel-rsi'));
+    expect(modal).toHaveTextContent('Close:');
+    expect(modal).toContainElement(screen.getByRole('button', { name: '20D' }));
+    expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument();
+  });
 });

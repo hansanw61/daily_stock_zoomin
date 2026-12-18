@@ -124,7 +124,7 @@ def test_pipeline_fetch_uses_incremental_and_falls_back_on_drift() -> None:
     ok2, err2 = pipeline.fetch_and_save_stock_data("2330.TW", force_refresh=False)
     assert (ok2, err2) == (True, None)
     assert pipeline.fetcher_manager.get_daily_data.call_count == 2
-    assert pipeline.fetcher_manager.get_daily_data.call_args_list[1].kwargs["days"] == 30
+    assert pipeline.fetcher_manager.get_daily_data.call_args_list[1].kwargs["days"] == 240
 
 
 def test_prefetch_stock_history_300_days_skips_covered_and_fetches_missing() -> None:

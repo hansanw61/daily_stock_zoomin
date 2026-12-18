@@ -47,7 +47,7 @@ from tenacity import (
 from src.patches.eastmoney_patch import eastmoney_patch
 from src.config import get_config
 from src.services.stock_list_parser import ParseStatus, parse_analysis_target
-from .base import BaseFetcher, DataFetchError, RateLimitError, STANDARD_COLUMNS, is_bse_code, is_st_stock, is_kc_cy_stock, normalize_stock_code
+from .base import BaseFetcher, DataFetchError, RateLimitError, STANDARD_COLUMNS, _market_tag, is_bse_code, is_st_stock, is_kc_cy_stock, normalize_stock_code
 from .board_rankings import BOARD_MOVERS_SAMPLE_SOURCE, is_broad_hotspot_board
 from .realtime_types import (
     UnifiedRealtimeQuote, ChipDistribution, RealtimeSource,
@@ -1903,14 +1903,9 @@ class AkshareFetcher(BaseFetcher):
         """
         import akshare as ak
 
-        # 美股没有筹码分布数据（Akshare 不支持）
-        if _is_us_code(stock_code):
-            logger.debug(f"[API Skip] {stock_code} is a US stock, no chip distribution data")
-            return None
-
-        # 港股没有筹码分布数据（stock_cyq_em 是 A 股专属接口）
-        if _is_hk_code(stock_code):
-            logger.debug(f"[API Skip] {stock_code} is an HK stock, no chip distribution data")
+        # 非 A 股（美/港/台/日/韩/澳）没有东方财富 A 股筹码分布数据
+        if _market_tag(stock_code) != "cn":
+            logger.debug(f"[API Skip] {stock_code} is not a CN A-share, no chip distribution data")
             return None
 
         # ETF/指数没有筹码分布数据

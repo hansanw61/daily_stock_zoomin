@@ -101,6 +101,14 @@ const zh = {
   'layout.logoutSettingsMessage': '退出会丢弃本页未保存的设置，请先保存需要保留的修改。已发出的保存请求不会因退出而撤销。确认退出当前登录状态吗？',
   'layout.logoutTitle': '退出登录',
 
+  'version.openDialog': '查看 DSA 版本信息',
+  'version.dialogTitle': 'DSA 版本信息',
+  'version.currentBadge': '当前版本',
+  'version.versionNumber': '版本号',
+  'version.updatedDate': '变动时间',
+  'version.releaseNote': '备注',
+  'version.historyTitle': '历史变动记录',
+
   'usage.breakdown': 'Breakdown',
   'usage.callType.agent': '问股 Agent',
   'usage.callType.agentAnalysis': 'Agent 分析',
@@ -210,6 +218,9 @@ const zh = {
   'home.marketRegionServerDefault': '服务器默认',
   'home.marketRegionTitle': '本次复盘市场',
   'home.marketRegionUs': '美股',
+  'home.marketReviewQuickSwitch': '大盘复盘快速切换',
+  'home.marketReviewRunMarketHint': '点击运行{region}大盘复盘',
+  'home.marketReviewNotGenerated': '未复盘',
   'home.notify': '推送通知',
   'home.pageTitle': '每日选股分析 - DSA',
   'home.placeholder': '输入股票代码或名称，如 600519、贵州茅台、AAPL',
@@ -1225,6 +1236,14 @@ const en: Record<UiTextKey, string> = {
   'layout.logoutSettingsMessage': 'Logging out discards unsaved settings on this page. Save any changes you want to keep first. Requests already sent will not be cancelled by logout. Log out of the current session?',
   'layout.logoutTitle': 'Log out',
 
+  'version.openDialog': 'View DSA version info',
+  'version.dialogTitle': 'DSA Version Info',
+  'version.currentBadge': 'Current',
+  'version.versionNumber': 'Version',
+  'version.updatedDate': 'Updated At',
+  'version.releaseNote': 'Notes',
+  'version.historyTitle': 'Change History',
+
   'usage.breakdown': 'Breakdown',
   'usage.callType.agent': 'Ask Agent',
   'usage.callType.agentAnalysis': 'Agent analysis',
@@ -1334,6 +1353,9 @@ const en: Record<UiTextKey, string> = {
   'home.marketRegionServerDefault': 'Server default',
   'home.marketRegionTitle': 'Markets for this review',
   'home.marketRegionUs': 'US',
+  'home.marketReviewQuickSwitch': 'Quick market review switch',
+  'home.marketReviewRunMarketHint': 'Click to run {region} market review',
+  'home.marketReviewNotGenerated': 'Not run',
   'home.notify': 'Send notification',
   'home.pageTitle': 'Daily Stock Analysis - DSA',
   'home.placeholder': 'Enter a stock code or name, e.g. 600519, Kweichow Moutai, AAPL',
@@ -2250,6 +2272,7 @@ const en: Record<UiTextKey, string> = {
 
 const zhTw: Record<UiTextKey, string> = {
   ...deepToTraditionalChinese(zh),
+  'home.marketRegionCn': '陸股',
   'language.current': '繁體中文',
   'language.english': 'English',
   'language.simplified': '简体中文',

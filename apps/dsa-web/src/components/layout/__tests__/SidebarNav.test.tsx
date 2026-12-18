@@ -147,4 +147,45 @@ describe('SidebarNav', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认退出' }));
     expect(mockLogout).toHaveBeenCalled();
   });
+
+  it('opens the DSA version dialog on clicking the top-left brand and closes via button, Escape, or backdrop', () => {
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <SidebarNav variant="rail" />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByTestId('dsa-version-modal')).not.toBeInTheDocument();
+
+    const brandTrigger = screen.getByTestId('dsa-brand-version-trigger');
+    expect(brandTrigger).toHaveTextContent('DSA');
+    fireEvent.click(brandTrigger);
+
+    const modal = screen.getByTestId('dsa-version-modal');
+    expect(modal).toBeInTheDocument();
+    expect(modal).toHaveTextContent('变动时间');
+    expect(modal).toHaveTextContent('0.1.00122');
+    expect(modal).toHaveTextContent('2026-12-18 23:06');
+    expect(modal).toHaveTextContent('0.1.00121');
+    expect(document.body.style.overflow).toBe('hidden');
+    expect(brandTrigger).not.toHaveAttribute('title');
+    expect(modal.querySelectorAll('[title]')).toHaveLength(0);
+
+    // Close via Close button
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    expect(screen.queryByTestId('dsa-version-modal')).not.toBeInTheDocument();
+    expect(document.body.style.overflow).toBe('');
+
+    // Reopen and close via Escape key
+    fireEvent.click(brandTrigger);
+    expect(screen.getByTestId('dsa-version-modal')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('dsa-version-modal')).not.toBeInTheDocument();
+
+    // Reopen and close via backdrop click
+    fireEvent.click(brandTrigger);
+    const reopenedModal = screen.getByTestId('dsa-version-modal');
+    fireEvent.click(reopenedModal);
+    expect(screen.queryByTestId('dsa-version-modal')).not.toBeInTheDocument();
+  });
 });

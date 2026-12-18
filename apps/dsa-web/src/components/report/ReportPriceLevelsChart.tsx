@@ -1,4 +1,6 @@
-import React, { useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ChevronUp, Maximize2, Minimize2 } from 'lucide-react';
 import {
   Area,
   Bar,
@@ -38,6 +40,14 @@ interface ReportPriceLevelsChartProps {
   historical?: boolean;
   reportDate?: string;
   onRetry?: () => void;
+  onCollapse?: () => void;
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
+  hideInlineHeaderControls?: boolean;
+  onDateRangeChange?: (dateRangeText: string | null) => void;
+  expandedHeaderEyebrow?: React.ReactNode;
+  expandedHeaderTitle?: React.ReactNode;
+  expandedFooter?: React.ReactNode;
 }
 
 interface MergedReferenceLine {
@@ -250,12 +260,50 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
   historical = false,
   reportDate,
   onRetry,
+  onCollapse,
+  expanded,
+  onExpandedChange,
+  hideInlineHeaderControls = false,
+  onDateRangeChange,
+  expandedHeaderEyebrow,
+  expandedHeaderTitle,
+  expandedFooter,
 }) => {
   const gradientId = useId().replace(/:/g, '');
   const [windowLimit, setWindowLimit] = useState<WindowLimit>(60);
   const [showMa60, setShowMa60] = useState<boolean>(false);
   const [showBoll, setShowBoll] = useState<boolean>(false);
   const [subPanel, setSubPanel] = useState<SubPanelMode>('none');
+  const [internalExpanded, setInternalExpanded] = useState<boolean>(false);
+
+  const isExpanded = expanded ?? internalExpanded;
+  const setExpanded = useCallback((next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(isExpanded) : next;
+    if (expanded === undefined) {
+      setInternalExpanded(resolved);
+    }
+    onExpandedChange?.(resolved);
+  }, [expanded, isExpanded, onExpandedChange]);
+
+  useEffect(() => {
+    if (!isExpanded) {
+      return;
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setExpanded(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isExpanded, setExpanded]);
 
   const { language: uiLanguage } = useUiLanguage();
   const text = getReportText(language, uiLanguage).priceLevelsChart;
@@ -446,6 +494,14 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
     return { isHistoricalBeforeWindow: false, reportMarkerDate: null };
   }, [data, reportDay]);
 
+  const dateRangeText = !failed && data.length > 0
+    ? `${data[0].date} ~ ${data[data.length - 1].date} (${data.length}D)`
+    : null;
+
+  useEffect(() => {
+    onDateRangeChange?.(dateRangeText);
+  }, [dateRangeText, onDateRangeChange]);
+
   if (failed || data.length === 0) {
     return (
       <div className="mb-3 flex flex-wrap items-center justify-center gap-2 rounded-xl border border-border/60 bg-background/40 px-3 py-4 text-center text-xs text-muted-text">
@@ -457,6 +513,17 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
             className="rounded border border-border/70 px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-hover"
           >
             {text.retry}
+          </button>
+        ) : null}
+        {!hideInlineHeaderControls && onCollapse ? (
+          <button
+            type="button"
+            onClick={onCollapse}
+            aria-label={text.collapse}
+            className="inline-flex items-center gap-1 rounded border border-border/70 px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-hover"
+          >
+            <ChevronUp className="h-3 w-3" />
+            <span>{text.collapse}</span>
           </button>
         ) : null}
       </div>
@@ -529,8 +596,295 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
         ? { hasData: data.some((d) => d.macdDif != null), minBars: 26, label: qText.subMacd }
         : { hasData: data.some((d) => d.kdjK != null), minBars: 9, label: qText.subKdj };
 
-  return (
-    <div className="mb-3 rounded-xl border border-border/70 bg-card/60 p-3.5 shadow-sm">
+  const renderChartArea = (expandedMode: boolean) => {
+    const hasSubPanel = subPanel !== 'none' && subPanelMeta;
+    const mainWrapperClass = expandedMode
+      ? (hasSubPanel ? 'min-h-[220px] flex-[3] w-full' : 'min-h-[260px] flex-1 w-full')
+      : 'h-[232px] w-full';
+    const subWrapperClass = expandedMode
+      ? 'mt-3 min-h-[140px] flex-[1] w-full border-t border-border/50 pt-3'
+      : 'mt-2 h-[126px] w-full border-t border-border/50 pt-2';
+
+    return (
+      <div
+        data-testid="price-levels-chart-canvas"
+        onDoubleClick={() => setExpanded((prev) => !prev)}
+        className={`select-none ${expandedMode ? 'flex min-h-0 flex-1 flex-col cursor-zoom-out' : 'cursor-zoom-in'}`}
+      >
+        <div className={mainWrapperClass}>
+          <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart
+              data={data}
+              syncId={subPanel !== 'none' ? syncId : undefined}
+              margin={{ top: 10, right: 16, bottom: 4, left: 2 }}
+            >
+              <defs>
+                <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#38bdf8" stopOpacity={0.28} />
+                  <stop offset="85%" stopColor="#38bdf8" stopOpacity={0.04} />
+                  <stop offset="100%" stopColor="#38bdf8" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid vertical={false} stroke="rgba(148, 163, 184, 0.14)" strokeDasharray="3 3" />
+              <XAxis
+                dataKey="date"
+                tickFormatter={formatXAxisTick}
+                tick={{ fontSize: 10, fill: '#94a3b8' }}
+                axisLine={false}
+                tickLine={false}
+                minTickGap={20}
+              />
+              <YAxis
+                domain={yDomain}
+                tick={{ fontSize: 10, fill: '#94a3b8' }}
+                tickFormatter={formatChartAxisPrice}
+                axisLine={false}
+                tickLine={false}
+                width={54}
+              />
+              <Tooltip
+                content={<LevelsTooltip closeLabel={text.close} highLowLabel={text.highLow} qText={qText} isUnadjusted={isUnadjusted} />}
+              />
+              <Legend iconSize={9} iconType="plainline" wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
+              {reportMarkerDate ? (
+                <ReferenceLine
+                  x={reportMarkerDate}
+                  stroke="rgba(148, 163, 184, 0.45)"
+                  strokeDasharray="3 3"
+                  label={{ value: text.reportDateLine, position: 'insideTop', fill: '#94a3b8', fontSize: 10 }}
+                />
+              ) : null}
+              <Area
+                type="monotone"
+                dataKey="close"
+                name={text.close}
+                stroke="#38bdf8"
+                strokeWidth={2}
+                fill={`url(#${gradientId})`}
+                isAnimationActive={false}
+              />
+              {!isUnadjusted ? (
+                <Line
+                  type="monotone"
+                  dataKey="ma5"
+                  name="MA5"
+                  stroke="#f59e0b"
+                  strokeWidth={1.35}
+                  dot={false}
+                  connectNulls={false}
+                  isAnimationActive={false}
+                />
+              ) : null}
+              {!isUnadjusted ? (
+                <Line
+                  type="monotone"
+                  dataKey="ma20"
+                  name="MA20"
+                  stroke="#a78bfa"
+                  strokeWidth={1.35}
+                  dot={false}
+                  connectNulls={false}
+                  isAnimationActive={false}
+                />
+              ) : null}
+              {!isUnadjusted && showMa60 ? (
+                <Line
+                  type="monotone"
+                  dataKey="ma60"
+                  name="MA60"
+                  stroke="#f472b6"
+                  strokeWidth={1.35}
+                  dot={false}
+                  connectNulls={false}
+                  isAnimationActive={false}
+                />
+              ) : null}
+              {!isUnadjusted && showBoll ? (
+                <Line
+                  type="monotone"
+                  dataKey="bollUpper"
+                  name={qText.bollUpper}
+                  stroke="#22d3ee"
+                  strokeDasharray="3 3"
+                  strokeWidth={1.1}
+                  dot={false}
+                  connectNulls={false}
+                  isAnimationActive={false}
+                />
+              ) : null}
+              {!isUnadjusted && showBoll ? (
+                <Line
+                  type="monotone"
+                  dataKey="bollLower"
+                  name={qText.bollLower}
+                  stroke="#22d3ee"
+                  strokeDasharray="3 3"
+                  strokeWidth={1.1}
+                  dot={false}
+                  connectNulls={false}
+                  isAnimationActive={false}
+                />
+              ) : null}
+              {referenceLines.map((line) => (
+                <ReferenceLine
+                  key={`${line.y}-${line.label}`}
+                  y={line.y}
+                  stroke={line.stroke}
+                  strokeWidth={1.25}
+                  strokeDasharray={line.strokeDasharray}
+                  label={{
+                    value: line.label,
+                    position: line.position,
+                    fill: line.stroke,
+                    fontSize: 10,
+                  }}
+                />
+              ))}
+            </ComposedChart>
+          </ResponsiveContainer>
+        </div>
+
+        {hasSubPanel ? (
+          <div
+            data-testid={`quant-subpanel-${subPanel}`}
+            className={subWrapperClass}
+          >
+            {isUnadjusted ? (
+              <p
+                role="status"
+                className="flex h-full items-center justify-center px-3 text-center text-[11px] text-muted-text"
+              >
+                {qText.unadjustedNotice}
+              </p>
+            ) : !subPanelMeta.hasData ? (
+              <p
+                role="status"
+                className="flex h-full items-center justify-center text-[11px] text-muted-text"
+              >
+                {(data.length < subPanelMeta.minBars
+                  ? qText.subPanelInsufficientData.replace('{minBars}', String(subPanelMeta.minBars))
+                  : qText.subPanelMissingHighLow
+                ).replace('{indicator}', subPanelMeta.label)}
+              </p>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart data={data} syncId={syncId} margin={{ top: 6, right: 16, bottom: 2, left: 2 }}>
+                  <CartesianGrid vertical={false} stroke="rgba(148, 163, 184, 0.12)" strokeDasharray="3 3" />
+                  <XAxis
+                    dataKey="date"
+                    tickFormatter={formatXAxisTick}
+                    tick={{ fontSize: 9, fill: '#94a3b8' }}
+                    axisLine={false}
+                    tickLine={false}
+                    minTickGap={24}
+                  />
+                  <YAxis
+                    domain={subPanel === 'rsi' ? [0, 100] : ['auto', 'auto']}
+                    tickFormatter={(v: number) => (subPanel === 'macd' ? v.toFixed(2) : String(Math.round(v)))}
+                    tick={{ fontSize: 9, fill: '#94a3b8' }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={54}
+                  />
+                  <Tooltip content={<QuantSubPanelTooltip subPanel={subPanel} />} />
+                  {subPanel === 'rsi' ? (
+                    <>
+                      <ReferenceLine y={70} stroke="rgba(244, 63, 94, 0.45)" strokeDasharray="3 3" />
+                      <ReferenceLine y={50} stroke="rgba(148, 163, 184, 0.3)" strokeDasharray="2 2" />
+                      <ReferenceLine y={30} stroke="rgba(16, 185, 129, 0.45)" strokeDasharray="3 3" />
+                      <Area
+                        type="monotone"
+                        dataKey="rsi14"
+                        name="RSI(14)"
+                        stroke="#38bdf8"
+                        strokeWidth={1.5}
+                        fill="rgba(56, 189, 248, 0.14)"
+                        dot={false}
+                        connectNulls={false}
+                        isAnimationActive={false}
+                      />
+                    </>
+                  ) : null}
+                  {subPanel === 'macd' ? (
+                    <>
+                      <ReferenceLine y={0} stroke="rgba(148, 163, 184, 0.45)" />
+                      <Bar dataKey="macdHist" name="HIST" barSize={4} isAnimationActive={false}>
+                        {data.map((entry) => (
+                          <Cell
+                            key={entry.date}
+                            fill={(entry.macdHist ?? 0) >= 0 ? 'rgba(16, 185, 129, 0.65)' : 'rgba(244, 63, 94, 0.65)'}
+                          />
+                        ))}
+                      </Bar>
+                      <Line
+                        type="monotone"
+                        dataKey="macdDif"
+                        name="DIF"
+                        stroke="#f59e0b"
+                        strokeWidth={1.4}
+                        dot={false}
+                        connectNulls={false}
+                        isAnimationActive={false}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="macdDea"
+                        name="DEA"
+                        stroke="#a78bfa"
+                        strokeWidth={1.4}
+                        dot={false}
+                        connectNulls={false}
+                        isAnimationActive={false}
+                      />
+                    </>
+                  ) : null}
+                  {subPanel === 'kdj' ? (
+                    <>
+                      <ReferenceLine y={80} stroke="rgba(244, 63, 94, 0.4)" strokeDasharray="3 3" />
+                      <ReferenceLine y={20} stroke="rgba(16, 185, 129, 0.4)" strokeDasharray="3 3" />
+                      <Line
+                        type="monotone"
+                        dataKey="kdjK"
+                        name="K"
+                        stroke="#38bdf8"
+                        strokeWidth={1.35}
+                        dot={false}
+                        connectNulls={false}
+                        isAnimationActive={false}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="kdjD"
+                        name="D"
+                        stroke="#f59e0b"
+                        strokeWidth={1.35}
+                        dot={false}
+                        connectNulls={false}
+                        isAnimationActive={false}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="kdjJ"
+                        name="J"
+                        stroke="#e879f9"
+                        strokeWidth={1.25}
+                        dot={false}
+                        connectNulls={false}
+                        isAnimationActive={false}
+                      />
+                    </>
+                  ) : null}
+                </ComposedChart>
+              </ResponsiveContainer>
+            )}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  const renderPanelBody = (inModal: boolean) => (
+    <>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-1.5 text-secondary-text">
           <span className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-background/50 px-2 py-0.5">
@@ -566,9 +920,37 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
             </span>
           ) : null}
         </div>
-        <span className="font-mono text-[10px] text-muted-text">
-          {data[0].date} ~ {latest.date} ({data.length}D)
-        </span>
+        {!inModal && !hideInlineHeaderControls ? (
+          <div className="flex items-center gap-2">
+            {dateRangeText ? (
+              <span className="font-mono text-[10px] text-muted-text">
+                {dateRangeText}
+              </span>
+            ) : null}
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setExpanded(true)}
+                aria-label={text.expand}
+                className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-background/50 px-1.5 py-0.5 text-[10px] font-medium text-secondary-text transition-colors hover:border-[hsl(var(--primary))/0.5] hover:bg-hover hover:text-foreground"
+              >
+                <Maximize2 className="h-3 w-3 text-[hsl(var(--primary))]" />
+                <span>{text.expand}</span>
+              </button>
+              {onCollapse ? (
+                <button
+                  type="button"
+                  onClick={onCollapse}
+                  aria-label={text.collapse}
+                  className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-background/50 px-1.5 py-0.5 text-[10px] font-medium text-secondary-text transition-colors hover:border-[hsl(var(--primary))/0.5] hover:bg-hover hover:text-foreground"
+                >
+                  <ChevronUp className="h-3 w-3" />
+                  <span>{text.collapse}</span>
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
       </div>
 
       {/* Interactive Quant Controls & Telemetry Strip */}
@@ -724,274 +1106,75 @@ export const ReportPriceLevelsChart: React.FC<ReportPriceLevelsChartProps> = ({
         </p>
       ) : null}
 
-      <div className="h-[232px] w-full">
-        <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart
-            data={data}
-            syncId={subPanel !== 'none' ? syncId : undefined}
-            margin={{ top: 10, right: 16, bottom: 4, left: 2 }}
-          >
-            <defs>
-              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#38bdf8" stopOpacity={0.28} />
-                <stop offset="85%" stopColor="#38bdf8" stopOpacity={0.04} />
-                <stop offset="100%" stopColor="#38bdf8" stopOpacity={0} />
-              </linearGradient>
-            </defs>
-            <CartesianGrid vertical={false} stroke="rgba(148, 163, 184, 0.14)" strokeDasharray="3 3" />
-            <XAxis
-              dataKey="date"
-              tickFormatter={formatXAxisTick}
-              tick={{ fontSize: 10, fill: '#94a3b8' }}
-              axisLine={false}
-              tickLine={false}
-              minTickGap={20}
-            />
-            <YAxis
-              domain={yDomain}
-              tick={{ fontSize: 10, fill: '#94a3b8' }}
-              tickFormatter={formatChartAxisPrice}
-              axisLine={false}
-              tickLine={false}
-              width={54}
-            />
-            <Tooltip
-              content={<LevelsTooltip closeLabel={text.close} highLowLabel={text.highLow} qText={qText} isUnadjusted={isUnadjusted} />}
-            />
-            <Legend iconSize={9} iconType="plainline" wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
-            {reportMarkerDate ? (
-              <ReferenceLine
-                x={reportMarkerDate}
-                stroke="rgba(148, 163, 184, 0.45)"
-                strokeDasharray="3 3"
-                label={{ value: text.reportDateLine, position: 'insideTop', fill: '#94a3b8', fontSize: 10 }}
-              />
-            ) : null}
-            <Area
-              type="monotone"
-              dataKey="close"
-              name={text.close}
-              stroke="#38bdf8"
-              strokeWidth={2}
-              fill={`url(#${gradientId})`}
-              isAnimationActive={false}
-            />
-            {!isUnadjusted ? (
-              <Line
-                type="monotone"
-                dataKey="ma5"
-                name="MA5"
-                stroke="#f59e0b"
-                strokeWidth={1.35}
-                dot={false}
-                connectNulls={false}
-                isAnimationActive={false}
-              />
-            ) : null}
-            {!isUnadjusted ? (
-              <Line
-                type="monotone"
-                dataKey="ma20"
-                name="MA20"
-                stroke="#a78bfa"
-                strokeWidth={1.35}
-                dot={false}
-                connectNulls={false}
-                isAnimationActive={false}
-              />
-            ) : null}
-            {!isUnadjusted && showMa60 ? (
-              <Line
-                type="monotone"
-                dataKey="ma60"
-                name="MA60"
-                stroke="#f472b6"
-                strokeWidth={1.35}
-                dot={false}
-                connectNulls={false}
-                isAnimationActive={false}
-              />
-            ) : null}
-            {!isUnadjusted && showBoll ? (
-              <Line
-                type="monotone"
-                dataKey="bollUpper"
-                name={qText.bollUpper}
-                stroke="#22d3ee"
-                strokeDasharray="3 3"
-                strokeWidth={1.1}
-                dot={false}
-                connectNulls={false}
-                isAnimationActive={false}
-              />
-            ) : null}
-            {!isUnadjusted && showBoll ? (
-              <Line
-                type="monotone"
-                dataKey="bollLower"
-                name={qText.bollLower}
-                stroke="#22d3ee"
-                strokeDasharray="3 3"
-                strokeWidth={1.1}
-                dot={false}
-                connectNulls={false}
-                isAnimationActive={false}
-              />
-            ) : null}
-            {referenceLines.map((line) => (
-              <ReferenceLine
-                key={`${line.y}-${line.label}`}
-                y={line.y}
-                stroke={line.stroke}
-                strokeWidth={1.25}
-                strokeDasharray={line.strokeDasharray}
-                label={{
-                  value: line.label,
-                  position: line.position,
-                  fill: line.stroke,
-                  fontSize: 10,
-                }}
-              />
-            ))}
-          </ComposedChart>
-        </ResponsiveContainer>
-      </div>
+      {renderChartArea(inModal)}
+    </>
+  );
 
-      {subPanel !== 'none' && subPanelMeta ? (
+  return (
+    <>
+      {isExpanded ? (
         <div
-          data-testid={`quant-subpanel-${subPanel}`}
-          className="mt-2 h-[126px] w-full border-t border-border/50 pt-2"
-        >
-          {isUnadjusted ? (
-            <p
-              role="status"
-              className="flex h-full items-center justify-center px-3 text-center text-[11px] text-muted-text"
-            >
-              {qText.unadjustedNotice}
-            </p>
-          ) : !subPanelMeta.hasData ? (
-            <p
-              role="status"
-              className="flex h-full items-center justify-center text-[11px] text-muted-text"
-            >
-              {(data.length < subPanelMeta.minBars
-                ? qText.subPanelInsufficientData.replace('{minBars}', String(subPanelMeta.minBars))
-                : qText.subPanelMissingHighLow
-              ).replace('{indicator}', subPanelMeta.label)}
-            </p>
-          ) : (
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={data} syncId={syncId} margin={{ top: 6, right: 16, bottom: 2, left: 2 }}>
-                <CartesianGrid vertical={false} stroke="rgba(148, 163, 184, 0.12)" strokeDasharray="3 3" />
-                <XAxis
-                  dataKey="date"
-                  tickFormatter={formatXAxisTick}
-                  tick={{ fontSize: 9, fill: '#94a3b8' }}
-                  axisLine={false}
-                  tickLine={false}
-                  minTickGap={24}
-                />
-                <YAxis
-                  domain={subPanel === 'rsi' ? [0, 100] : ['auto', 'auto']}
-                  tickFormatter={(v: number) => (subPanel === 'macd' ? v.toFixed(2) : String(Math.round(v)))}
-                  tick={{ fontSize: 9, fill: '#94a3b8' }}
-                  axisLine={false}
-                  tickLine={false}
-                  width={54}
-                />
-                <Tooltip content={<QuantSubPanelTooltip subPanel={subPanel} />} />
-                {subPanel === 'rsi' ? (
-                  <>
-                    <ReferenceLine y={70} stroke="rgba(244, 63, 94, 0.45)" strokeDasharray="3 3" />
-                    <ReferenceLine y={50} stroke="rgba(148, 163, 184, 0.3)" strokeDasharray="2 2" />
-                    <ReferenceLine y={30} stroke="rgba(16, 185, 129, 0.45)" strokeDasharray="3 3" />
-                    <Area
-                      type="monotone"
-                      dataKey="rsi14"
-                      name="RSI(14)"
-                      stroke="#38bdf8"
-                      strokeWidth={1.5}
-                      fill="rgba(56, 189, 248, 0.14)"
-                      dot={false}
-                      connectNulls={false}
-                      isAnimationActive={false}
-                    />
-                  </>
-                ) : null}
-                {subPanel === 'macd' ? (
-                  <>
-                    <ReferenceLine y={0} stroke="rgba(148, 163, 184, 0.45)" />
-                    <Bar dataKey="macdHist" name="HIST" barSize={4} isAnimationActive={false}>
-                      {data.map((entry) => (
-                        <Cell
-                          key={entry.date}
-                          fill={(entry.macdHist ?? 0) >= 0 ? 'rgba(16, 185, 129, 0.65)' : 'rgba(244, 63, 94, 0.65)'}
-                        />
-                      ))}
-                    </Bar>
-                    <Line
-                      type="monotone"
-                      dataKey="macdDif"
-                      name="DIF"
-                      stroke="#f59e0b"
-                      strokeWidth={1.4}
-                      dot={false}
-                      connectNulls={false}
-                      isAnimationActive={false}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="macdDea"
-                      name="DEA"
-                      stroke="#a78bfa"
-                      strokeWidth={1.4}
-                      dot={false}
-                      connectNulls={false}
-                      isAnimationActive={false}
-                    />
-                  </>
-                ) : null}
-                {subPanel === 'kdj' ? (
-                  <>
-                    <ReferenceLine y={80} stroke="rgba(244, 63, 94, 0.4)" strokeDasharray="3 3" />
-                    <ReferenceLine y={20} stroke="rgba(16, 185, 129, 0.4)" strokeDasharray="3 3" />
-                    <Line
-                      type="monotone"
-                      dataKey="kdjK"
-                      name="K"
-                      stroke="#38bdf8"
-                      strokeWidth={1.35}
-                      dot={false}
-                      connectNulls={false}
-                      isAnimationActive={false}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="kdjD"
-                      name="D"
-                      stroke="#f59e0b"
-                      strokeWidth={1.35}
-                      dot={false}
-                      connectNulls={false}
-                      isAnimationActive={false}
-                    />
-                    <Line
-                      type="monotone"
-                      dataKey="kdjJ"
-                      name="J"
-                      stroke="#e879f9"
-                      strokeWidth={1.25}
-                      dot={false}
-                      connectNulls={false}
-                      isAnimationActive={false}
-                    />
-                  </>
-                ) : null}
-              </ComposedChart>
-            </ResponsiveContainer>
-          )}
+          aria-hidden="true"
+          className="mb-3 h-[340px] w-full rounded-xl border border-border/40 bg-card/20"
+        />
+      ) : (
+        <div className="mb-3 rounded-xl border border-border/70 bg-card/60 p-3.5 shadow-sm">
+          {renderPanelBody(false)}
         </div>
-      ) : null}
-    </div>
+      )}
+
+      {isExpanded
+        ? createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={text.toggle}
+              data-testid="price-levels-chart-modal"
+              onClick={(event) => {
+                if (event.target === event.currentTarget) {
+                  setExpanded(false);
+                }
+              }}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm sm:p-5"
+            >
+              <div className="relative flex h-[calc(100vh-1.5rem)] max-h-[calc(100vh-1.5rem)] w-full max-w-[96vw] flex-col overflow-y-auto rounded-2xl border border-border/80 bg-card p-4 shadow-2xl sm:h-[calc(100vh-2.5rem)] sm:max-h-[calc(100vh-2.5rem)] sm:p-5">
+                <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-baseline gap-2">
+                    {expandedHeaderEyebrow ? (
+                      <span className="label-uppercase">{expandedHeaderEyebrow}</span>
+                    ) : null}
+                    <h3 className="text-base font-semibold text-foreground">
+                      {expandedHeaderTitle ?? text.toggle}
+                    </h3>
+                  </div>
+                  {dateRangeText ? (
+                    <span className="font-mono text-xs text-muted-text">
+                      {dateRangeText}
+                    </span>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => setExpanded(false)}
+                    aria-label={text.restore}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-background/70 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-[hsl(var(--primary))/0.5] hover:bg-hover"
+                  >
+                    <Minimize2 className="h-3.5 w-3.5 text-[hsl(var(--primary))]" />
+                    <span>{text.restore}</span>
+                  </button>
+                </div>
+                <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-border/70 bg-card/60 p-3.5 shadow-sm">
+                  {renderPanelBody(true)}
+                </div>
+                {expandedFooter ? (
+                  <div className="mt-3 shrink-0">
+                    {expandedFooter}
+                  </div>
+                ) : null}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
   );
 };

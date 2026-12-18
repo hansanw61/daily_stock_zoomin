@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ReportStrategy } from '../ReportStrategy';
 
@@ -32,8 +32,6 @@ describe('ReportStrategy chart chunk failure', () => {
     );
 
     expect(screen.getByText('220')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '价格点位图' }));
-
     expect(await screen.findByRole('alert')).toHaveTextContent('日线行情加载失败。');
     expect(screen.getByText('220')).toBeInTheDocument();
   });

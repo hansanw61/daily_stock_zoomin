@@ -17,6 +17,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 import logging
+import os
 import threading
 import time
 import uuid
@@ -1483,6 +1484,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             self._ensure_schema_migration_record()
             self._ensure_intelligence_items_unique_index()
             self._ensure_chat_session_schema()
+            self._migrate_legacy_market_review_codes()
 
             self._initialized = True
             logger.info(f"Database initialization completed: {db_url}")
@@ -1948,6 +1950,170 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 f"CREATE INDEX IF NOT EXISTS ix_stock_daily_canonical_id "
                 f"ON {StockDaily.__tablename__} (canonical_id)"
             )
+
+    def _migrate_legacy_market_review_codes(self) -> None:
+        """Idempotently migrate legacy ``code='MARKET'`` rows to ``MARKET_<REGION>``.
+
+        Creates a one-time backup copy of a file-backed SQLite database before
+        rewriting legacy rows so operators can roll back cleanly if needed.
+        """
+        if not self._is_sqlite_engine or self._engine is None:
+            return
+        inspector = inspect(self._engine)
+        has_history = inspector.has_table(AnalysisHistory.__tablename__)
+        has_news = inspector.has_table(NewsIntel.__tablename__)
+        if not has_history and not has_news:
+            return
+
+        with self._engine.connect() as connection:
+            history_rows = (
+                connection.execute(
+                    text(
+                        f"SELECT id, query_id, context_snapshot FROM {AnalysisHistory.__tablename__} "
+                        "WHERE code = 'MARKET'"
+                    )
+                ).fetchall()
+                if has_history
+                else []
+            )
+            news_legacy_count = (
+                connection.execute(
+                    text(
+                        f"SELECT COUNT(1) FROM {NewsIntel.__tablename__} WHERE code = 'MARKET'"
+                    )
+                ).scalar()
+                or 0
+                if has_news
+                else 0
+            )
+
+        if not history_rows and not news_legacy_count:
+            return
+
+        try:
+            from src.core.market_review import (
+                get_market_review_display_name,
+                get_market_review_history_code,
+                resolve_primary_market_review_region,
+            )
+        except Exception as exc:
+            logger.warning(
+                "[AnalysisHistory] Skipping legacy MARKET code migration due to import error: %s",
+                exc,
+            )
+            return
+
+        backup_path: Optional[str] = None
+        db_file = getattr(self._engine.url, "database", None)
+        if db_file and db_file != ":memory:" and os.path.isfile(db_file):
+            import glob as _glob
+            import sqlite3 as _sqlite3
+
+            existing_backups = _glob.glob(f"{db_file}.bak.market_*")
+            if not existing_backups:
+                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                candidate_backup = f"{db_file}.bak.market_{timestamp}"
+                src_conn = None
+                dst_conn = None
+                try:
+                    src_conn = _sqlite3.connect(db_file)
+                    dst_conn = _sqlite3.connect(candidate_backup)
+                    src_conn.backup(dst_conn)
+                    backup_path = candidate_backup
+                except Exception as exc:
+                    logger.warning(
+                        "[AnalysisHistory] Could not create pre-migration SQLite backup %s: %s",
+                        candidate_backup,
+                        exc,
+                    )
+                finally:
+                    if dst_conn is not None:
+                        dst_conn.close()
+                    if src_conn is not None:
+                        src_conn.close()
+            else:
+                backup_path = existing_backups[0]
+
+        migrated_history = 0
+        migrated_news = 0
+        with self._engine.begin() as connection:
+            for row_id, query_id, raw_snapshot in history_rows:
+                snapshot: Dict[str, Any] = {}
+                if raw_snapshot:
+                    try:
+                        parsed = json.loads(raw_snapshot)
+                        if isinstance(parsed, dict):
+                            snapshot = parsed
+                    except Exception:
+                        snapshot = {}
+
+                raw_region = snapshot.get("market_review_region")
+                if not raw_region and isinstance(snapshot.get("market_review_payload"), dict):
+                    raw_region = snapshot["market_review_payload"].get("region")
+                resolved_region = resolve_primary_market_review_region(raw_region)
+                report_language = str(snapshot.get("report_language") or "zh")
+                new_code = get_market_review_history_code(resolved_region)
+                new_name = get_market_review_display_name(resolved_region, report_language)
+
+                updated_snapshot_str = raw_snapshot
+                if snapshot:
+                    snapshot["market_review_region"] = resolved_region
+                    overview = snapshot.get("analysis_context_pack_overview")
+                    if isinstance(overview, dict) and isinstance(overview.get("subject"), dict):
+                        overview["subject"]["code"] = new_code
+                        overview["subject"]["stock_name"] = new_name
+                        overview["subject"]["market"] = resolved_region
+                    updated_snapshot_str = self._safe_json_dumps(snapshot)
+
+                res = connection.execute(
+                    text(
+                        f"UPDATE {AnalysisHistory.__tablename__} "
+                        "SET code = :new_code, name = :new_name, context_snapshot = :new_snapshot "
+                        "WHERE id = :row_id AND code = 'MARKET'"
+                    ),
+                    {
+                        "new_code": new_code,
+                        "new_name": new_name,
+                        "new_snapshot": updated_snapshot_str,
+                        "row_id": row_id,
+                    },
+                )
+                migrated_history += int(res.rowcount or 0)
+
+                if has_news and query_id:
+                    news_res = connection.execute(
+                        text(
+                            f"UPDATE {NewsIntel.__tablename__} "
+                            "SET code = :new_code, name = :new_name "
+                            "WHERE query_id = :query_id AND code = 'MARKET'"
+                        ),
+                        {
+                            "new_code": new_code,
+                            "new_name": new_name,
+                            "query_id": query_id,
+                        },
+                    )
+                    migrated_news += int(news_res.rowcount or 0)
+
+            if has_news:
+                fallback_name = get_market_review_display_name("cn", "zh")
+                rem_res = connection.execute(
+                    text(
+                        f"UPDATE {NewsIntel.__tablename__} "
+                        "SET code = 'MARKET_CN', name = :fallback_name "
+                        "WHERE code = 'MARKET'"
+                    ),
+                    {"fallback_name": fallback_name},
+                )
+                migrated_news += int(rem_res.rowcount or 0)
+
+        logger.info(
+            "[AnalysisHistory] Migrated legacy MARKET rows to regional codes: "
+            "history_rows=%d news_rows=%d backup=%s",
+            migrated_history,
+            migrated_news,
+            backup_path or "none",
+        )
 
         try:
             actual_indexes = {
@@ -3161,48 +3327,51 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 if code:
                     conditions.append(AnalysisHistory.code == code)
 
-                row = session.execute(
+                rows = session.execute(
                     select(AnalysisHistory)
                     .where(and_(*conditions))
                     .order_by(desc(AnalysisHistory.created_at))
-                    .limit(1)
-                ).scalars().first()
-                if row is None:
+                    .limit(1 if code else 20)
+                ).scalars().all()
+                if not rows:
                     return 0
 
-                context_snapshot: Dict[str, Any] = {}
-                if row.context_snapshot:
-                    try:
-                        parsed = json.loads(row.context_snapshot)
-                        if isinstance(parsed, dict):
-                            context_snapshot = parsed
-                    except Exception:
-                        context_snapshot = {}
+                updated_count = 0
+                for row in rows:
+                    context_snapshot: Dict[str, Any] = {}
+                    if row.context_snapshot:
+                        try:
+                            parsed = json.loads(row.context_snapshot)
+                            if isinstance(parsed, dict):
+                                context_snapshot = parsed
+                        except Exception:
+                            context_snapshot = {}
 
-                if diagnostics is not None:
-                    context_snapshot["diagnostics"] = diagnostics
-                else:
-                    existing_diagnostics = context_snapshot.get("diagnostics")
-                    if not isinstance(existing_diagnostics, dict):
-                        existing_diagnostics = {
-                            "query_id": query_id,
-                            "stock_code": code,
-                            "notification_runs": [],
-                        }
-                    runs = existing_diagnostics.get("notification_runs")
-                    if not isinstance(runs, list):
-                        runs = []
-                    trace_id = existing_diagnostics.get("trace_id")
-                    for run in notification_runs or []:
-                        if isinstance(run, dict):
-                            run_payload = dict(run)
-                            if trace_id and not run_payload.get("trace_id"):
-                                run_payload["trace_id"] = trace_id
-                            runs.append(run_payload)
-                    existing_diagnostics["notification_runs"] = runs
-                    context_snapshot["diagnostics"] = existing_diagnostics
-                row.context_snapshot = self._safe_json_dumps(context_snapshot)
-                return 1
+                    if diagnostics is not None:
+                        context_snapshot["diagnostics"] = diagnostics
+                    else:
+                        existing_diagnostics = context_snapshot.get("diagnostics")
+                        if not isinstance(existing_diagnostics, dict):
+                            existing_diagnostics = {
+                                "query_id": query_id,
+                                "stock_code": code or row.code,
+                                "notification_runs": [],
+                            }
+                        runs = existing_diagnostics.get("notification_runs")
+                        if not isinstance(runs, list):
+                            runs = []
+                        trace_id = existing_diagnostics.get("trace_id")
+                        for run in notification_runs or []:
+                            if isinstance(run, dict):
+                                run_payload = dict(run)
+                                if trace_id and not run_payload.get("trace_id"):
+                                    run_payload["trace_id"] = trace_id
+                                runs.append(run_payload)
+                        existing_diagnostics["notification_runs"] = runs
+                        context_snapshot["diagnostics"] = existing_diagnostics
+                    row.context_snapshot = self._safe_json_dumps(context_snapshot)
+                    updated_count += 1
+                return updated_count
 
             return self._run_write_transaction(
                 f"update_analysis_history_diagnostics[{query_id}:{code or '*'}]",

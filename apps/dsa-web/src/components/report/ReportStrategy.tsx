@@ -1,6 +1,6 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { LineChart } from 'lucide-react';
+import { ChevronUp, LineChart, Maximize2 } from 'lucide-react';
 import { stocksApi, type StockHistoryResponse, type StockKLineItem } from '../../api/stocks';
 import type { ReportLanguage, ReportStrategy as ReportStrategyType } from '../../types/analysis';
 import { Card } from '../common';
@@ -186,16 +186,10 @@ export const ReportStrategy: React.FC<ReportStrategyProps> = ({
 }) => {
   const symbol = stockCode?.trim();
   const reportKey = `${recordId ?? 0}:${symbol?.toUpperCase() ?? ''}`;
+  const canShowChart = Boolean(strategy && recordId && recordId > 0 && symbol);
   const activeReportKeyRef = useRef(reportKey);
   const requestSeqRef = useRef(0);
   const [activeRequestSeq, setActiveRequestSeq] = useState(0);
-  useEffect(() => {
-    if (activeReportKeyRef.current !== reportKey) {
-      activeReportKeyRef.current = reportKey;
-      requestSeqRef.current += 1;
-      setActiveRequestSeq(requestSeqRef.current);
-    }
-  }, [reportKey]);
   const [chartState, setChartState] = useState<ChartState>({
     key: '',
     requestSeq: 0,
@@ -206,6 +200,55 @@ export const ReportStrategy: React.FC<ReportStrategyProps> = ({
     ohlcSynthesized: null,
     failed: false,
   });
+  const [isChartExpanded, setIsChartExpanded] = useState(false);
+  const [chartDateRange, setChartDateRange] = useState<string | null>(null);
+
+  const startChartFetch = useCallback(async (targetKey: string, targetSymbol: string, requestSeq: number) => {
+    const pendingState: ChartState = {
+      key: targetKey,
+      requestSeq,
+      open: true,
+      loading: true,
+      bars: null,
+      priceAdjustment: null,
+      ohlcSynthesized: null,
+      failed: false,
+    };
+    setChartState(pendingState);
+    try {
+      const res = await stocksApi.getHistory(targetSymbol, 180, 'daily');
+      setChartState(current => activeReportKeyRef.current === targetKey
+        && requestSeqRef.current === requestSeq
+        && current.requestSeq === requestSeq
+        ? {
+            ...pendingState,
+            loading: false,
+            bars: res.data,
+            priceAdjustment: res.priceAdjustment ?? null,
+            ohlcSynthesized: res.ohlcSynthesized ?? null,
+          }
+        : current);
+    } catch {
+      setChartState(current => activeReportKeyRef.current === targetKey
+        && requestSeqRef.current === requestSeq
+        && current.requestSeq === requestSeq
+        ? { ...pendingState, loading: false, failed: true }
+        : current);
+    }
+  }, []);
+
+  useEffect(() => {
+    activeReportKeyRef.current = reportKey;
+    const nextSeq = requestSeqRef.current + 1;
+    requestSeqRef.current = nextSeq;
+    setActiveRequestSeq(nextSeq);
+    setIsChartExpanded(false);
+    setChartDateRange(null);
+
+    if (canShowChart && symbol) {
+      void startChartFetch(reportKey, symbol, nextSeq);
+    }
+  }, [reportKey, canShowChart, symbol, startChartFetch]);
 
   const { language: uiLanguage } = useUiLanguage();
   if (!strategy) {
@@ -214,7 +257,6 @@ export const ReportStrategy: React.FC<ReportStrategyProps> = ({
 
   const reportLanguage = normalizeReportLanguage(language);
   const text = getReportText(reportLanguage, uiLanguage);
-  const canShowChart = Boolean(recordId && recordId > 0 && symbol);
 
   const isSameReport = chartState.key === reportKey && chartState.requestSeq === activeRequestSeq;
   const showChart = isSameReport ? chartState.open : false;
@@ -231,45 +273,27 @@ export const ReportStrategy: React.FC<ReportStrategyProps> = ({
     const requestSeq = requestSeqRef.current + 1;
     requestSeqRef.current = requestSeq;
     setActiveRequestSeq(requestSeq);
-    const pendingState: ChartState = {
-      key: reportKey,
-      requestSeq,
-      open: true,
-      loading: true,
-      bars: null,
-      priceAdjustment: null,
-      ohlcSynthesized: null,
-      failed: false,
-    };
-    setChartState(pendingState);
-    try {
-      const res = await stocksApi.getHistory(symbol, 180, 'daily');
-      setChartState(current => activeReportKeyRef.current === reportKey
-        && requestSeqRef.current === requestSeq
-        && current.requestSeq === requestSeq
-        ? {
-            ...pendingState,
-            loading: false,
-            bars: res.data,
-            priceAdjustment: res.priceAdjustment ?? null,
-            ohlcSynthesized: res.ohlcSynthesized ?? null,
-          }
-        : current);
-    } catch {
-      setChartState(current => activeReportKeyRef.current === reportKey
-        && requestSeqRef.current === requestSeq
-        && current.requestSeq === requestSeq
-        ? { ...pendingState, loading: false, failed: true }
-        : current);
-    }
+    await startChartFetch(reportKey, symbol, requestSeq);
   };
 
   const handleToggleChart = () => {
     if (showChart || chartBars?.length) {
+      if (showChart) {
+        setIsChartExpanded(false);
+      }
       setChartState({ ...chartState, open: !showChart });
       return;
     }
     void fetchChartBars();
+  };
+
+  const handleCollapseChart = () => {
+    setIsChartExpanded(false);
+    setChartState(current => (
+      current.key === reportKey && current.requestSeq === activeRequestSeq
+        ? { ...current, open: false }
+        : current
+    ));
   };
 
   const strategyItems = [
@@ -295,11 +319,52 @@ export const ReportStrategy: React.FC<ReportStrategyProps> = ({
     },
   ];
 
+  const strategyCardsGrid = (
+    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      {strategyItems.map((item) => (
+        <StrategyItem key={item.label} {...item} />
+      ))}
+    </div>
+  );
+
+  const headerCenterControls = canShowChart && showChart && !isLoadingChart && (chartBars || chartFailed) ? (
+    <div data-testid="strategy-header-chart-controls" className="flex flex-wrap items-center gap-2">
+      {chartDateRange ? (
+        <span className="font-mono text-[11px] text-muted-text">
+          {chartDateRange}
+        </span>
+      ) : null}
+      <div className="inline-flex items-center gap-1.5">
+        {chartBars && chartBars.length > 0 && !chartFailed ? (
+          <button
+            type="button"
+            onClick={() => setIsChartExpanded(true)}
+            aria-label={text.priceLevelsChart.expand}
+            className="inline-flex items-center gap-1 rounded-lg border border-border/70 bg-card/70 px-2 py-1 text-xs font-medium text-foreground transition-colors hover:border-[hsl(var(--primary))/0.5] hover:bg-hover"
+          >
+            <Maximize2 className="h-3.5 w-3.5 text-[hsl(var(--primary))]" />
+            <span>{text.priceLevelsChart.expand}</span>
+          </button>
+        ) : null}
+        <button
+          type="button"
+          onClick={handleCollapseChart}
+          aria-label={text.priceLevelsChart.collapse}
+          className="inline-flex items-center gap-1 rounded-lg border border-border/70 bg-card/70 px-2 py-1 text-xs font-medium text-foreground transition-colors hover:border-[hsl(var(--primary))/0.5] hover:bg-hover"
+        >
+          <ChevronUp className="h-3.5 w-3.5" />
+          <span>{text.priceLevelsChart.collapse}</span>
+        </button>
+      </div>
+    </div>
+  ) : undefined;
+
   return (
     <Card variant="bordered" padding="md" className="home-panel-card">
       <DashboardPanelHeader
         eyebrow={text.strategyPoints}
         title={text.sniperLevels}
+        center={headerCenterControls}
         actions={canShowChart ? (
           <button
             type="button"
@@ -339,15 +404,23 @@ export const ReportStrategy: React.FC<ReportStrategyProps> = ({
               historical={historical}
               reportDate={reportDate}
               onRetry={() => void fetchChartBars()}
+              onCollapse={handleCollapseChart}
+              hideInlineHeaderControls
+              expanded={isChartExpanded}
+              onExpandedChange={setIsChartExpanded}
+              onDateRangeChange={setChartDateRange}
+              expandedHeaderEyebrow={text.strategyPoints}
+              expandedHeaderTitle={text.sniperLevels}
+              expandedFooter={strategyCardsGrid}
             />
           </Suspense>
         </ChartErrorBoundary>
       ) : null}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        {strategyItems.map((item) => (
-          <StrategyItem key={item.label} {...item} />
-        ))}
-      </div>
+      {isChartExpanded ? (
+        <div aria-hidden="true" className="h-[96px]" />
+      ) : (
+        strategyCardsGrid
+      )}
     </Card>
   );
 };

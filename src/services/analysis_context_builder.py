@@ -273,10 +273,13 @@ def _build_technical_block(
         if has_realtime_overlay
         else ContextFieldStatus.AVAILABLE
     )
+    tech_source = "local_daily_bars"
+    overlay_source = _realtime_overlay_source(artifacts.enhanced_context)
     items: Dict[str, AnalysisContextItem] = {
         "trend_result": AnalysisContextItem(
             status=ContextFieldStatus.AVAILABLE,
             value=trend,
+            source=tech_source,
             warnings=list(warnings),
         )
     }
@@ -284,6 +287,7 @@ def _build_technical_block(
         items["intraday_overlay"] = AnalysisContextItem(
             status=ContextFieldStatus.ESTIMATED,
             value=(artifacts.enhanced_context or {}).get("today"),
+            source=overlay_source or "realtime_overlay",
             warnings=list(warnings),
         )
 
@@ -291,6 +295,7 @@ def _build_technical_block(
         AnalysisContextBlock(
             status=block_status,
             items=items,
+            source=tech_source,
             warnings=warnings,
             metadata={
                 key: value

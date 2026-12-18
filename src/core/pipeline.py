@@ -30,8 +30,8 @@ import pandas as pd
 from src.config import FUNDAMENTAL_STAGE_TIMEOUT_SECONDS_DEFAULT, get_config, Config
 from src.storage import get_db
 from data_provider import DataFetcherManager
-from data_provider.base import is_bse_code, normalize_stock_code
-from data_provider.realtime_types import ChipDistribution, RealtimeSource, safe_float
+from data_provider.base import _is_etf_code, canonical_stock_code, is_bse_code, normalize_stock_code
+from data_provider.realtime_types import ChipDistribution, RealtimeSource, UnifiedRealtimeQuote, safe_float
 from src.analyzer import (
     GeminiAnalyzer,
     AnalysisResult,
@@ -712,7 +712,7 @@ class StockAnalysisPipeline:
             df, source_name = self.fetcher_manager.get_daily_data(
                 code,
                 end_date=target_date.strftime("%Y-%m-%d"),
-                days=30,
+                days=240,
             )
 
             if df is None or df.empty:
@@ -882,6 +882,19 @@ class StockAnalysisPipeline:
                     f"falling back to historical closing price: {e}"
                 )
 
+            if realtime_quote is None and not is_index:
+                fallback_reason = (
+                    "realtime_unavailable"
+                    if getattr(self.config, "enable_realtime_quote", True)
+                    else "realtime_disabled"
+                )
+                realtime_quote = self._build_daily_close_fallback_quote(
+                    code=code,
+                    stock_name=stock_name,
+                    market=market or "cn",
+                    fallback_from=fallback_reason,
+                )
+
             # 如果还是没有名称，使用代码作为名称
             log_stock_name = stock_name or code
             if not stock_name:
@@ -890,13 +903,28 @@ class StockAnalysisPipeline:
             if _is_current_stock_cancelled():
                 return None
             # Step 2: 获取筹码分布 - 使用统一入口，带熔断保护
-            # 指数目标跳过筹码分布（INDEX_SKIP_MODULES 能力矩阵）
+            # 指数/ETF/澳股或关闭开关时跳过筹码分布并标记 chip_not_supported
             chip_data = None
-            if is_index and "chip_distribution" in INDEX_SKIP_MODULES:
-                logger.debug(f"{log_stock_name}({code}) skipping chip distribution for index target")
+            chip_not_supported = self._is_chip_distribution_not_supported(
+                code,
+                market=market or "cn",
+                is_index=is_index,
+                realtime_quote=realtime_quote,
+            )
+            if chip_not_supported:
+                logger.debug(f"{log_stock_name}({code}) skipping chip distribution (not supported or disabled)")
             else:
                 try:
-                    chip_data = self.fetcher_manager.get_chip_distribution(code)
+                    inferred_shares = self._infer_shares_from_quote(realtime_quote)
+                    if (
+                        inferred_shares is not None
+                        and _supports_explicit_keyword(self.fetcher_manager.get_chip_distribution, "inferred_shares")
+                    ):
+                        chip_data = self.fetcher_manager.get_chip_distribution(
+                            code, inferred_shares=inferred_shares
+                        )
+                    else:
+                        chip_data = self.fetcher_manager.get_chip_distribution(code)
                     if chip_data:
                         logger.info(
                             f"{log_stock_name}({code}) chip distribution: profit_ratio={chip_data.profit_ratio:.1%}, "
@@ -1021,8 +1049,8 @@ class StockAnalysisPipeline:
                 _mkt = get_market_for_stock(normalize_stock_code(code))
                 frozen = get_frozen_target_date()
                 end_date = frozen if frozen else get_market_now(_mkt).date()
-                start_date = end_date - timedelta(days=89)  # ~60 trading days for MA60
-                historical_bars = self.db.get_data_range(code, start_date, end_date)
+                start_date = end_date - timedelta(days=180)  # ~120 trading days for MA60 & quant factors
+                historical_bars = self._load_local_bars_for_code(code, start_date, end_date)
                 if historical_bars:
                     df = pd.DataFrame([bar.to_dict() for bar in historical_bars])
                     # Issue #234: Augment with realtime for intraday MA calculation
@@ -1218,6 +1246,13 @@ class StockAnalysisPipeline:
                     news_result_count=news_result_count,
                     query_id=query_id,
                     portfolio_context=portfolio_context,
+                    chip_not_supported=self._is_chip_distribution_not_supported(
+                        code,
+                        market=market or "cn",
+                        is_index=is_index,
+                        realtime_quote=realtime_quote,
+                        enhanced_context=enhanced_context,
+                    ),
                 ),
                 report_language=report_language,
                 code=code,
@@ -2144,6 +2179,12 @@ class StockAnalysisPipeline:
                     query_id=query_id,
                     base_context=analysis_context,
                     portfolio_context=portfolio_context,
+                    chip_not_supported=self._is_chip_distribution_not_supported(
+                        code,
+                        market=market or "cn",
+                        is_index=is_index,
+                        realtime_quote=realtime_quote,
+                    ),
                 ),
                 report_language=report_language,
                 code=code,
@@ -3966,6 +4007,7 @@ class StockAnalysisPipeline:
         news_result_count: Optional[int],
         query_id: str,
         portfolio_context: Optional[Dict[str, Any]] = None,
+        chip_not_supported: bool = False,
     ) -> PipelineAnalysisArtifacts:
         return PipelineAnalysisArtifacts(
             code=code,
@@ -3983,6 +4025,7 @@ class StockAnalysisPipeline:
             metadata={
                 "query_id": query_id,
                 "trigger_source": self.query_source,
+                "chip_not_supported": bool(chip_not_supported),
             },
             portfolio_context=dict(portfolio_context) if isinstance(portfolio_context, dict) else None,
         )
@@ -3999,6 +4042,7 @@ class StockAnalysisPipeline:
         query_id: str,
         base_context: Optional[Dict[str, Any]] = None,
         portfolio_context: Optional[Dict[str, Any]] = None,
+        chip_not_supported: bool = False,
     ) -> PipelineAnalysisArtifacts:
         context_candidate = base_context
         if not isinstance(context_candidate, dict):
@@ -4033,9 +4077,114 @@ class StockAnalysisPipeline:
             metadata={
                 "query_id": query_id,
                 "trigger_source": self.query_source,
+                "chip_not_supported": bool(chip_not_supported),
             },
             portfolio_context=dict(portfolio_context) if isinstance(portfolio_context, dict) else None,
         )
+
+    def _load_local_bars_for_code(self, code: str, start_date: date, end_date: date) -> List[Any]:
+        """Load local DB daily bars trying canonical/normalized code candidates."""
+        candidates: List[str] = []
+        raw = (code or "").strip()
+        for candidate in (raw, canonical_stock_code(raw), normalize_stock_code(raw)):
+            if candidate and candidate not in candidates:
+                candidates.append(candidate)
+
+        best_bars: List[Any] = []
+        for candidate in candidates:
+            try:
+                bars = list(self.db.get_data_range(candidate, start_date, end_date) or [])
+            except Exception:
+                bars = []
+            if len(bars) > len(best_bars):
+                best_bars = bars
+        return best_bars
+
+    def _build_daily_close_fallback_quote(
+        self,
+        *,
+        code: str,
+        stock_name: str,
+        market: str,
+        fallback_from: str,
+    ) -> Optional[UnifiedRealtimeQuote]:
+        """Synthesize a fallback quote from local DB closing bars when realtime quote is unavailable."""
+        try:
+            end_dt = get_market_now(market or "cn").date()
+            start_dt = end_dt - timedelta(days=20)
+            bars = self._load_local_bars_for_code(code, start_dt, end_dt)
+            if not bars:
+                return None
+            latest = bars[-1]
+            prev = bars[-2] if len(bars) >= 2 else None
+            close_val = safe_float(getattr(latest, "close", None))
+            if close_val is None or close_val <= 0:
+                return None
+            prev_close = safe_float(getattr(prev, "close", None)) if prev is not None else None
+            pct_chg = safe_float(getattr(latest, "pct_chg", None))
+            if pct_chg is None and prev_close and prev_close > 0:
+                pct_chg = round(((close_val - prev_close) / prev_close) * 100.0, 2)
+            bar_date = getattr(latest, "date", None)
+            quote_date = bar_date.isoformat()[:10] if hasattr(bar_date, "isoformat") else str(bar_date or "")[:10]
+            return UnifiedRealtimeQuote(
+                code=code,
+                name=stock_name if stock_name and stock_name != code else "",
+                source=RealtimeSource.DAILY_CLOSE,
+                market=market or "cn",
+                price=close_val,
+                change_pct=pct_chg,
+                open_price=safe_float(getattr(latest, "open", None)),
+                high=safe_float(getattr(latest, "high", None)),
+                low=safe_float(getattr(latest, "low", None)),
+                pre_close=prev_close,
+                volume=safe_float(getattr(latest, "volume", None)),
+                amount=safe_float(getattr(latest, "amount", None)),
+                quote_date=quote_date or None,
+                fallback_from=fallback_from,
+            )
+        except Exception as exc:
+            logger.debug("%s daily-close fallback quote build failed: %s", code, exc)
+            return None
+
+    @staticmethod
+    def _infer_shares_from_quote(realtime_quote: Any) -> Optional[float]:
+        """Infer circulating share count from quote volume/turnover_rate or circ_mv/price."""
+        if realtime_quote is None:
+            return None
+        vol = safe_float(getattr(realtime_quote, "volume", None))
+        turnover = safe_float(getattr(realtime_quote, "turnover_rate", None))
+        if vol is not None and vol > 0 and turnover is not None and turnover > 0:
+            return float(vol) / (float(turnover) / 100.0)
+        circ_mv = safe_float(getattr(realtime_quote, "circ_mv", None))
+        price = safe_float(getattr(realtime_quote, "price", None))
+        if circ_mv is not None and circ_mv > 0 and price is not None and price > 0:
+            return float(circ_mv) / float(price)
+        return None
+
+    def _is_chip_distribution_not_supported(
+        self,
+        code: str,
+        *,
+        market: str,
+        is_index: bool,
+        realtime_quote: Any = None,
+        enhanced_context: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        """Return True when chip distribution is inapplicable for the target or disabled."""
+        if is_index and "chip_distribution" in INDEX_SKIP_MODULES:
+            return True
+        if not getattr(self.config, "enable_chip_distribution", True):
+            return True
+        if (market or "").lower() == "au":
+            return True
+        if _is_etf_code(code):
+            return True
+        if isinstance(enhanced_context, dict) and enhanced_context.get("is_index_etf"):
+            return True
+        quote_type = str(getattr(realtime_quote, "quote_type", "") or "").strip().upper()
+        if quote_type in {"ETF", "INDEX", "MUTUALFUND"}:
+            return True
+        return False
 
     def _build_analysis_context_pack_outputs(
         self,

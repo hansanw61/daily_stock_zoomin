@@ -761,8 +761,10 @@ def _normalize_history_diagnostics_for_record(
     code = _safe_text(getattr(record, "code", None), max_length=32)
     report_kind = _safe_key(snapshot.get("report_kind")) if snapshot else ""
 
-    if report_type == "market_review" or report_kind == "market_review" or (code or "").upper() == "MARKET":
-        normalized["stock_code"] = "MARKET"
+    upper_code = (code or "").strip().upper()
+    is_market_code = upper_code == "MARKET" or upper_code.startswith("MARKET_")
+    if report_type == "market_review" or report_kind == "market_review" or is_market_code:
+        normalized["stock_code"] = upper_code if is_market_code else "MARKET"
         normalized.setdefault("scope", "market_review")
         normalized["provider_runs"] = [
             run

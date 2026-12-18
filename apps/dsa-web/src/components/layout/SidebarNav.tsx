@@ -10,6 +10,7 @@ import { ConfirmDialog } from '../common/ConfirmDialog';
 import { StatusDot } from '../common/StatusDot';
 import { UiLanguageToggle } from '../i18n/UiLanguageToggle';
 import { ThemeToggle } from '../theme/ThemeToggle';
+import { VersionInfoModal } from './VersionInfoModal';
 
 type SidebarNavProps = {
   collapsed?: boolean;
@@ -69,6 +70,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
   const { t } = useUiLanguage();
   const completionBadge = useAgentChatStore((state) => state.completionBadge);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [showVersionModal, setShowVersionModal] = useState(false);
   const isRail = variant === 'rail';
   const itemBaseClass = cn(
     'group relative flex h-[var(--nav-item-height)] w-full items-center overflow-hidden rounded-2xl border border-transparent text-sm leading-none text-secondary-text transition-all',
@@ -88,10 +90,15 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
 
   return (
     <div className={cn('flex min-h-0 w-full flex-col', isRail ? '' : 'h-full')}>
-      <div
+      <button
+        type="button"
+        data-testid="dsa-brand-version-trigger"
+        onClick={() => setShowVersionModal(true)}
+        aria-label={t('version.openDialog')}
+        aria-haspopup="dialog"
         className={cn(
-          'flex shrink-0 items-center',
-          isRail ? 'mb-5 justify-center gap-2 pt-1' : 'mb-4 gap-2 px-1',
+          'flex shrink-0 cursor-pointer items-center rounded-2xl transition-colors hover:bg-[var(--nav-hover-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--primary))/0.5]',
+          isRail ? 'mb-5 justify-center gap-2 px-2 py-1.5' : 'mb-4 gap-2 px-1.5 py-1',
           collapsed || isRail ? 'justify-center' : ''
         )}
       >
@@ -106,7 +113,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
         {!collapsed ? (
           <p className={cn('min-w-0 truncate font-semibold text-foreground', isRail ? 'text-[0.95rem] leading-none' : 'text-sm')}>DSA</p>
         ) : null}
-      </div>
+      </button>
 
       <nav className={cn('flex flex-col gap-1.5', isRail ? 'min-h-0 overflow-y-auto' : 'flex-1')} aria-label={t('layout.mainNav')}>
         {NAV_GROUPS.map((group, groupIndex) => (
@@ -214,6 +221,11 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
           void logout();
         }}
         onCancel={() => setShowLogoutConfirm(false)}
+      />
+
+      <VersionInfoModal
+        isOpen={showVersionModal}
+        onClose={() => setShowVersionModal(false)}
       />
     </div>
   );

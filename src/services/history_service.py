@@ -124,6 +124,26 @@ class HistoryService:
         if not raw_code:
             return []
 
+        upper_raw = raw_code.upper()
+        try:
+            from src.core.market_review import (
+                ALL_MARKET_REVIEW_HISTORY_CODES,
+                MARKET_REVIEW_HISTORY_CODE,
+                is_market_review_history_code,
+            )
+
+            if upper_raw == MARKET_REVIEW_HISTORY_CODE:
+                return list(ALL_MARKET_REVIEW_HISTORY_CODES)
+            if is_market_review_history_code(upper_raw):
+                if upper_raw == "MARKET_CN":
+                    return ["MARKET_CN", MARKET_REVIEW_HISTORY_CODE]
+                return [upper_raw]
+        except Exception:
+            if upper_raw == "MARKET":
+                return ["MARKET", "MARKET_CN", "MARKET_TW", "MARKET_US", "MARKET_HK", "MARKET_JP", "MARKET_KR", "MARKET_AU"]
+            if upper_raw.startswith("MARKET_"):
+                return [upper_raw]
+
         candidates: List[str] = []
 
         def add(candidate: str) -> None:

@@ -16,6 +16,8 @@ import {
 import { Badge, Button, InlineAlert, Input, ScrollArea, StatusDot } from '../common';
 import { DashboardPanelHeader, DashboardStateBlock } from '../dashboard';
 import { DailyHistoryPanel } from '../history';
+import type { MarketReviewQuickEntry } from '../market-review/MarketReviewQuickSwitcher';
+import type { MarketReviewRegion } from '../../utils/marketReviewRegion';
 import type { StockBarItem, TaskInfo } from '../../types/analysis';
 import { getSentimentColor } from '../../types/analysis';
 import { buildDecisionActionLabelMap, getDecisionActionLabel } from '../../utils/decisionAction';
@@ -104,6 +106,9 @@ interface HomeStockWorkspaceProps {
   dailyHistoryScrollMemory?: { current: Record<string, number> };
   /** issue #1661 OR-COM-91cc3feb：最近一份大盘复盘入口（替代旧 MARKET 历史行） */
   marketReviewEntry?: { id: number; name: string; createdAt?: string } | null;
+  marketReviewEntries?: readonly MarketReviewQuickEntry[];
+  onTriggerMarketReviewRegion?: (region: MarketReviewRegion) => void;
+  isSubmittingMarketReview?: boolean;
   className?: string;
 }
 
@@ -413,6 +418,9 @@ export const HomeStockWorkspace: React.FC<HomeStockWorkspaceProps> = ({
   onDailyHistoryDateChange,
   dailyHistoryScrollMemory,
   marketReviewEntry = null,
+  marketReviewEntries,
+  onTriggerMarketReviewRegion,
+  isSubmittingMarketReview = false,
   className = '',
 }) => {
   const { t } = useUiLanguage();
@@ -520,6 +528,9 @@ export const HomeStockWorkspace: React.FC<HomeStockWorkspaceProps> = ({
           onDateKeyChange={onDailyHistoryDateChange}
           scrollMemory={dailyHistoryScrollMemory}
           marketReviewEntry={marketReviewEntry}
+          marketReviewEntries={marketReviewEntries}
+          onTriggerMarketReviewRegion={onTriggerMarketReviewRegion}
+          isSubmittingMarketReview={isSubmittingMarketReview}
           className="flex-1"
         />
       </div>

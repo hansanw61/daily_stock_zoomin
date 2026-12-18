@@ -17,6 +17,8 @@ YfinanceFetcher - 兜底数据源 (Priority 4)
 import csv
 import logging
 import math
+import threading
+import time
 from datetime import date, datetime, timedelta
 from io import StringIO
 from typing import Optional, List, Dict, Any
@@ -32,8 +34,9 @@ from tenacity import (
     before_sleep_log,
 )
 
-from .base import BaseFetcher, DataFetchError, STANDARD_COLUMNS, _is_hk_market, is_bse_code
-from .realtime_types import UnifiedRealtimeQuote, RealtimeSource
+from .base import BaseFetcher, DataFetchError, STANDARD_COLUMNS, _is_etf_code, _is_hk_market, is_bse_code
+from .cyq_calculator import compute_cyq_chip_distribution
+from .realtime_types import ChipDistribution, UnifiedRealtimeQuote, RealtimeSource
 from .us_index_mapping import get_us_index_yf_symbol, get_us_stock_yf_symbol, is_us_stock_code
 from .yfinance_fundamental_adapter import _safe_float
 from src.services.market_symbol_utils import get_suffix_market, is_suffix_market_symbol
@@ -85,10 +88,46 @@ class YfinanceFetcher(BaseFetcher):
 
     name = "YfinanceFetcher"
     priority = int(os.getenv("YFINANCE_PRIORITY", "4"))
+    _TICKER_META_TTL_SECONDS = 1800.0
 
     def __init__(self):
         """初始化 YfinanceFetcher"""
-        pass
+        self._ticker_meta_lock = threading.RLock()
+        self._ticker_meta_cache: Dict[str, tuple[float, Dict[str, Any]]] = {}
+
+    def _get_meta_lock(self) -> threading.RLock:
+        lock = getattr(self, "_ticker_meta_lock", None)
+        if lock is None:
+            lock = threading.RLock()
+            self._ticker_meta_lock = lock
+        return lock
+
+    def _cache_ticker_meta(self, symbol: str, ticker_info: Any) -> Dict[str, Any]:
+        if not isinstance(ticker_info, dict):
+            return {}
+        meta = {
+            "quoteType": str(ticker_info.get("quoteType") or "").strip().upper() or None,
+            "floatShares": _safe_float(ticker_info.get("floatShares")),
+            "sharesOutstanding": _safe_float(ticker_info.get("sharesOutstanding")),
+        }
+        with self._get_meta_lock():
+            cache = getattr(self, "_ticker_meta_cache", None)
+            if cache is None:
+                cache = {}
+                self._ticker_meta_cache = cache
+            cache[symbol] = (time.monotonic(), meta)
+        return meta
+
+    def _get_cached_ticker_meta(self, symbol: str) -> Optional[Dict[str, Any]]:
+        with self._get_meta_lock():
+            cache = getattr(self, "_ticker_meta_cache", None)
+            if not cache or symbol not in cache:
+                return None
+            ts, meta = cache[symbol]
+            if time.monotonic() - ts > self._TICKER_META_TTL_SECONDS:
+                cache.pop(symbol, None)
+                return None
+            return meta
 
     @staticmethod
     def _is_jp_kr_suffix_stock(stock_code: str) -> bool:
@@ -831,7 +870,7 @@ class YfinanceFetcher(BaseFetcher):
             quote = UnifiedRealtimeQuote(
                 code=user_code,
                 name=index_name or user_code,
-                source=RealtimeSource.FALLBACK,
+                source=RealtimeSource.YFINANCE,
                 market="us",
                 currency=str(ticker_info.get("currency") or "").upper() or None,
                 data_quality="partial" if missing_fields else "ok",
@@ -949,6 +988,11 @@ class YfinanceFetcher(BaseFetcher):
                 ticker_info = ticker.info or {}
             except Exception:
                 ticker_info = {}
+            ticker_meta = self._cache_ticker_meta(symbol, ticker_info)
+            shares_for_turnover = ticker_meta.get("floatShares") or ticker_meta.get("sharesOutstanding")
+            computed_turnover_rate: Optional[float] = None
+            if shares_for_turnover and shares_for_turnover > 0 and volume is not None and volume > 0:
+                computed_turnover_rate = round((float(volume) / float(shares_for_turnover)) * 100.0, 4)
 
             if used_fast_info:
                 # fast_info does not expose the quote session.  In current
@@ -1036,7 +1080,7 @@ class YfinanceFetcher(BaseFetcher):
             quote = UnifiedRealtimeQuote(
                 code=quote_code,
                 name=name,
-                source=RealtimeSource.FALLBACK,
+                source=RealtimeSource.YFINANCE,
                 market=suffix_market or ("hk" if _is_hk_market(stock_code) else "us" if is_us_symbol else None),
                 currency=str(ticker_info.get("currency") or "").upper() or None,
                 quote_type=str(ticker_info.get("quoteType") or "").upper() or None,
@@ -1048,7 +1092,7 @@ class YfinanceFetcher(BaseFetcher):
                 volume=volume,
                 amount=None,  # yfinance 不直接提供成交额
                 volume_ratio=None,
-                turnover_rate=None,
+                turnover_rate=computed_turnover_rate,
                 amplitude=round(amplitude, 2) if amplitude is not None else None,
                 open_price=open_price,
                 high=high,
@@ -1137,6 +1181,66 @@ class YfinanceFetcher(BaseFetcher):
             logger.debug(f"[Yfinance] Failed to fetch stock name for {stock_code}: {e}")
 
         return None
+
+    def get_chip_distribution(self, stock_code: str) -> Optional[ChipDistribution]:
+        """
+        Compute CYQ chip distribution using local DB daily bars (preferred)
+        or Yahoo Finance daily bars plus circulating/total shares metadata.
+        """
+        raw_code = (stock_code or "").strip()
+        if not raw_code:
+            return None
+
+        yf_idx, _ = get_us_index_yf_symbol(raw_code)
+        if yf_idx or is_suffix_market_symbol(raw_code, "au") or _is_etf_code(raw_code):
+            return None
+
+        symbol = self._convert_stock_code(raw_code)
+        meta = self._get_cached_ticker_meta(symbol)
+        if meta is None:
+            try:
+                import yfinance as yf
+
+                info = yf.Ticker(symbol).info or {}
+                meta = self._cache_ticker_meta(symbol, info)
+            except Exception as exc:
+                logger.debug("[Yfinance] Failed to load share metadata for %s: %s", symbol, exc)
+                meta = {}
+
+        if (meta.get("quoteType") or "") in {"ETF", "INDEX", "MUTUALFUND"}:
+            return None
+
+        shares = meta.get("floatShares") or meta.get("sharesOutstanding")
+        if not shares or shares <= 0:
+            return None
+
+        df: Optional[pd.DataFrame] = None
+        try:
+            from src.services.history_loader import _select_best_bars, get_frozen_target_date
+            from src.storage import get_db
+
+            end_dt = get_frozen_target_date() or date.today()
+            start_dt = end_dt - timedelta(days=340)
+            db = get_db()
+            _, bars = _select_best_bars(db, raw_code, start_dt, end_dt)
+            if bars and len(bars) >= 20:
+                df = pd.DataFrame([bar.to_dict() for bar in bars])
+        except Exception as exc:
+            logger.debug("[Yfinance] Local DB lookup skipped for chip %s: %s", raw_code, exc)
+
+        if df is None or len(df) < 20:
+            try:
+                df = self.get_daily_data(raw_code, days=210)
+            except Exception as exc:
+                logger.debug("[Yfinance] Daily data fetch failed for chip %s: %s", raw_code, exc)
+                return None
+
+        return compute_cyq_chip_distribution(
+            df,
+            shares=shares,
+            code=raw_code,
+            source="yfinance_cyq",
+        )
 
 
 if __name__ == "__main__":

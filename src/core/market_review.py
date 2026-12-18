@@ -46,6 +46,99 @@ logger = logging.getLogger(__name__)
 
 MARKET_REVIEW_HISTORY_CODE = "MARKET"
 MARKET_REVIEW_REPORT_TYPE = "market_review"
+MARKET_HISTORY_CODE_BY_REGION: Dict[str, str] = {
+    "cn": "MARKET_CN",
+    "tw": "MARKET_TW",
+    "us": "MARKET_US",
+    "hk": "MARKET_HK",
+    "jp": "MARKET_JP",
+    "kr": "MARKET_KR",
+    "au": "MARKET_AU",
+}
+ALL_MARKET_REVIEW_HISTORY_CODES = (
+    MARKET_REVIEW_HISTORY_CODE,
+    *MARKET_HISTORY_CODE_BY_REGION.values(),
+)
+_REGION_BY_MARKET_HISTORY_CODE: Dict[str, str] = {
+    code: region for region, code in MARKET_HISTORY_CODE_BY_REGION.items()
+}
+MARKET_REVIEW_DISPLAY_NAMES: Dict[str, Dict[str, str]] = {
+    "zh": {
+        "cn": "陸股大盤復盤",
+        "tw": "台股大盤復盤",
+        "us": "美股大盤復盤",
+        "hk": "港股大盤復盤",
+        "jp": "日股大盤復盤",
+        "kr": "韓股大盤復盤",
+        "au": "澳股大盤復盤",
+    },
+    "en": {
+        "cn": "CN Market Review",
+        "tw": "TW Market Review",
+        "us": "US Market Review",
+        "hk": "HK Market Review",
+        "jp": "JP Market Review",
+        "kr": "KR Market Review",
+        "au": "AU Market Review",
+    },
+    "ko": {
+        "cn": "중국 시황 리뷰",
+        "tw": "대만 시황 리뷰",
+        "us": "미국 시황 리뷰",
+        "hk": "홍콩 시황 리뷰",
+        "jp": "일본 시황 리뷰",
+        "kr": "한국 시황 리뷰",
+        "au": "호주 시황 리뷰",
+    },
+}
+
+
+def resolve_primary_market_review_region(region: Optional[str]) -> str:
+    """Resolve a single canonical region key from a raw region string, defaulting to 'cn'."""
+    for part in str(region or "").split(","):
+        token = part.strip().lower()
+        if token in MARKET_HISTORY_CODE_BY_REGION:
+            return token
+    return "cn"
+
+
+def get_market_review_history_code(region: Optional[str]) -> str:
+    """Map a market review region to its standardized history code (MARKET_<REGION>)."""
+    resolved = resolve_primary_market_review_region(region)
+    return MARKET_HISTORY_CODE_BY_REGION.get(resolved, "MARKET_CN")
+
+
+def get_region_from_market_review_code(code: Optional[str]) -> Optional[str]:
+    """Extract region key from a standardized MARKET_<REGION> or legacy MARKET code."""
+    upper = str(code or "").strip().upper()
+    if upper == MARKET_REVIEW_HISTORY_CODE:
+        return "cn"
+    return _REGION_BY_MARKET_HISTORY_CODE.get(upper)
+
+
+def is_market_review_history_code(code: Optional[str]) -> bool:
+    """Return True if code is legacy MARKET or standardized MARKET_<REGION>."""
+    upper = str(code or "").strip().upper()
+    return upper == MARKET_REVIEW_HISTORY_CODE or upper in _REGION_BY_MARKET_HISTORY_CODE
+
+
+def get_market_review_display_name(region: Optional[str], report_language: Any = "zh") -> str:
+    """Return localized display name for a single or multi-market review."""
+    lang = normalize_report_language(str(report_language or "zh"))
+    names = MARKET_REVIEW_DISPLAY_NAMES.get(lang, MARKET_REVIEW_DISPLAY_NAMES["zh"])
+    valid_regions = [
+        part.strip().lower()
+        for part in str(region or "").split(",")
+        if part.strip().lower() in MARKET_HISTORY_CODE_BY_REGION
+    ]
+    if len(valid_regions) > 1:
+        if lang == "en":
+            return "Multi-Market Review"
+        if lang == "ko":
+            return "글로벌 시황 리뷰"
+        return "多市場大盤復盤"
+    target = valid_regions[0] if valid_regions else "cn"
+    return names.get(target, names["cn"])
 _MARKET_REVIEW_MARKETS = (
     ('cn', 'cn_title', 'A 股'),
     ('hk', 'hk_title', '港股'),
@@ -297,7 +390,7 @@ def build_market_review_viewmodel_from_context(
     )
 
 
-def _refresh_market_review_history_diagnostics(*, query_id: str) -> None:
+def _refresh_market_review_history_diagnostics(*, query_id: str, code: Optional[str] = None) -> None:
     """Refresh persisted market-review diagnostics after late flow events are recorded."""
     diagnostic_snapshot = current_diagnostic_snapshot()
     if diagnostic_snapshot is None:
@@ -311,7 +404,7 @@ def _refresh_market_review_history_diagnostics(*, query_id: str) -> None:
         if callable(updater):
             updater(
                 query_id=query_id,
-                code=MARKET_REVIEW_HISTORY_CODE,
+                code=code,
                 diagnostics=diagnostic_snapshot,
             )
     except Exception as exc:
@@ -524,6 +617,7 @@ def run_market_review(
     review_viewmodel: Optional[Any] = None
 
     try:
+        market_reports_by_region: Dict[str, str] = {}
         if len(run_markets) > 1:
             # 多市场顺序执行，合并报告
             parts = []
@@ -591,6 +685,7 @@ def run_market_review(
                     report=mkt_report,
                 )
                 if mkt_report:
+                    market_reports_by_region[mkt] = mkt_report
                     parts.append(f"{review_text[title_key]}\n\n{mkt_report}")
             if parts:
                 review_report = f"\n\n---\n\n{review_text['separator']}\n\n".join(parts)
@@ -647,6 +742,8 @@ def run_market_review(
                     report=review_report,
                 )
             }
+            if review_report:
+                market_reports_by_region[run_region] = review_report
         
         if review_report:
             market_review_payload = _build_combined_market_review_payload(
@@ -684,15 +781,48 @@ def run_market_review(
                 )
 
             if persist_history:
-                _persist_market_review_history(
-                    review_report=review_report,
-                    markdown_report=markdown_report,
-                    region=persist_region,
-                    config=runtime_config,
-                    query_id=history_query_id,
-                    market_light_snapshots=market_light_snapshots,
-                    market_review_payload=market_review_payload,
-                )
+                if len(market_reports_by_region) > 1:
+                    for mkt, mkt_report in market_reports_by_region.items():
+                        mkt_payload = _build_combined_market_review_payload(
+                            review_report=mkt_report,
+                            payloads={mkt: market_review_payloads[mkt]},
+                            region=mkt,
+                            language=report_language,
+                            root_title=review_text["root_title"],
+                        )
+                        mkt_markdown = _render_market_review_payload_markdown(
+                            mkt_payload,
+                            wrapper_title=review_text["root_title"],
+                        )
+                        mkt_light = (
+                            {mkt: market_light_snapshots[mkt]}
+                            if mkt in market_light_snapshots
+                            else None
+                        )
+                        _persist_market_review_history(
+                            review_report=mkt_report,
+                            markdown_report=mkt_markdown,
+                            region=mkt,
+                            config=runtime_config,
+                            query_id=history_query_id,
+                            market_light_snapshots=mkt_light,
+                            market_review_payload=mkt_payload,
+                        )
+                else:
+                    single_region = (
+                        next(iter(market_reports_by_region))
+                        if market_reports_by_region
+                        else persist_region
+                    )
+                    _persist_market_review_history(
+                        review_report=review_report,
+                        markdown_report=markdown_report,
+                        region=single_region,
+                        config=runtime_config,
+                        query_id=history_query_id,
+                        market_light_snapshots=market_light_snapshots,
+                        market_review_payload=market_review_payload,
+                    )
             
             # 推送通知（合并模式下跳过，由 main 层统一发送）
             if merge_notification and send_notification:
@@ -1275,22 +1405,22 @@ def _persist_market_review_history(
         from src.storage import DatabaseManager
 
         report_language = normalize_report_language(getattr(config, "report_language", "zh"))
+        resolved_region = resolve_primary_market_review_region(region)
+        history_code = get_market_review_history_code(resolved_region)
+        stock_name = get_market_review_display_name(resolved_region, report_language)
         summary = _summarize_market_review(review_report, report_language)
         if report_language == "en":
-            stock_name = "Market Review"
             operation_advice = "View review"
-            trend_prediction = "Market review"
+            trend_prediction = stock_name
         elif report_language == "ko":
-            stock_name = "시황 리뷰"
             operation_advice = "리뷰 보기"
-            trend_prediction = "시황 리뷰"
+            trend_prediction = stock_name
         else:
-            stock_name = "大盘复盘"
-            operation_advice = "查看复盘"
-            trend_prediction = "大盘复盘"
+            operation_advice = "查看復盤"
+            trend_prediction = stock_name
 
         result = AnalysisResult(
-            code=MARKET_REVIEW_HISTORY_CODE,
+            code=history_code,
             name=stock_name,
             sentiment_score=50,
             trend_prediction=trend_prediction,
@@ -1305,7 +1435,7 @@ def _persist_market_review_history(
         history_query_id = query_id or f"market_review_{uuid.uuid4().hex}"
         context_snapshot = {
             "report_kind": MARKET_REVIEW_REPORT_TYPE,
-            "market_review_region": region,
+            "market_review_region": resolved_region,
             "report_language": report_language,
         }
         if market_light_snapshots:
@@ -1344,9 +1474,13 @@ def _persist_market_review_history(
             metadata_saved=bool(saved_history_id),
             analysis_history_id=valid_saved_history_id,
         )
-        _refresh_market_review_history_diagnostics(query_id=history_query_id)
+        _refresh_market_review_history_diagnostics(query_id=history_query_id, code=history_code)
         if saved_history_id:
-            logger.info("Market review history record saved: query_id=%s", history_query_id)
+            logger.info(
+                "Market review history record saved: query_id=%s code=%s",
+                history_query_id,
+                history_code,
+            )
         else:
             logger.warning("Failed to save market review history record: query_id=%s", history_query_id)
         return saved_history_id
@@ -1391,18 +1525,16 @@ def _build_market_review_context_overview(
         metadata["trigger_source"] = diagnostic_snapshot.get("trigger_source") or metadata["trigger_source"]
         metadata["scope"] = diagnostic_snapshot.get("scope") or metadata["scope"]
 
-    label = (
-        "Market review" if report_language == "en"
-        else "시황 리뷰" if report_language == "ko"
-        else "大盘复盘"
-    )
+    resolved_region = resolve_primary_market_review_region(region)
+    history_code = get_market_review_history_code(resolved_region)
+    label = get_market_review_display_name(resolved_region, report_language)
     return {
         "pack_version": "market_review/1.0",
         "created_at": datetime.now().isoformat(),
         "subject": {
-            "code": MARKET_REVIEW_HISTORY_CODE,
+            "code": history_code,
             "stock_name": label,
-            "market": region,
+            "market": resolved_region,
         },
         "blocks": [
             {

@@ -95,6 +95,18 @@ export const resolveAppRevision = ({
   || 'unknown'
 )
 
+const versionHistoryPath = path.join(frontendDir, 'src/data/versionHistory.json')
+const historyVersion = (() => {
+  if (!existsSync(versionHistoryPath)) {
+    return ''
+  }
+  try {
+    const raw = JSON.parse(readFileSync(versionHistoryPath, 'utf-8')) as { currentVersion?: string }
+    return normalizeVersion(raw.currentVersion)
+  } catch {
+    return ''
+  }
+})()
 const releaseVersion = normalizeVersion(
   process.env.DSA_WEB_VERSION
   || process.env.RELEASE_TAG
@@ -103,6 +115,7 @@ const releaseVersion = normalizeVersion(
 const packageVersion = normalizeVersion(packageJson.version)
 const gitDescription = normalizeVersion(runGit(['describe', '--tags', '--always', '--dirty']))
 const appVersion = releaseVersion
+  || historyVersion
   || (packageVersion !== placeholderVersion ? packageVersion : '')
   || gitDescription
   || placeholderVersion

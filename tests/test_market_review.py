@@ -312,14 +312,23 @@ class MarketReviewLocalizationTestCase(unittest.TestCase):
         self.assertIn("# US Market Recap\n\nUS body", saved_content)
         self.assertIn("# Japan Market Recap\n\nJP body", saved_content)
         self.assertIn("# Korea Market Recap\n\nKR body", saved_content)
+        persisted_by_region = {
+            call.kwargs["region"]: call.kwargs
+            for call in persist_history.call_args_list
+        }
         self.assertIn(
-            "# A-share Market Recap\n\nCN body",
-            persist_history.call_args.kwargs["markdown_report"],
+            "[dsa-market-region]: # (cn)",
+            persisted_by_region["cn"]["markdown_report"],
         )
-        self.assertEqual(
-            set(persist_history.call_args.kwargs["market_light_snapshots"]),
-            {"cn", "hk", "us"},
+        self.assertIn(
+            "CN body",
+            persisted_by_region["cn"]["markdown_report"],
         )
+        persisted_snapshots = {}
+        for kwargs in persisted_by_region.values():
+            if kwargs["market_light_snapshots"]:
+                persisted_snapshots.update(kwargs["market_light_snapshots"])
+        self.assertEqual(set(persisted_snapshots), {"cn", "hk", "us"})
         sent_content = notifier.send.call_args.args[0]
         self.assertTrue(sent_content.startswith("🎯 Market Review\n\n"))
         self.assertIn("# US Market Recap\n\nUS body", sent_content)
@@ -447,7 +456,10 @@ class MarketReviewLocalizationTestCase(unittest.TestCase):
         ), patch.object(market_review_module, "_persist_market_review_history") as persist_history:
             run_market_review(notifier, send_notification=False, override_region="cn,us")
 
-        snapshots = persist_history.call_args.kwargs["market_light_snapshots"]
+        snapshots = {}
+        for call in persist_history.call_args_list:
+            if call.kwargs["market_light_snapshots"]:
+                snapshots.update(call.kwargs["market_light_snapshots"])
         self.assertEqual(set(snapshots), {"cn", "us"})
         self.assertEqual(snapshots["cn"]["score"], 60)
         self.assertEqual(snapshots["us"]["score"], 55)
@@ -481,10 +493,16 @@ class MarketReviewLocalizationTestCase(unittest.TestCase):
 
         self.assertIn("# 日股大盘复盘\n\nJP body", result)
         self.assertIn("# 韩股大盘复盘\n\nKR body", result)
-        self.assertEqual(persist_history.call_args.kwargs["market_light_snapshots"], {})
-        payload = persist_history.call_args.kwargs["market_review_payload"]
-        self.assertNotIn("market_light", payload["markets"]["jp"])
-        self.assertNotIn("market_light", payload["markets"]["kr"])
+        persisted_by_region = {
+            call.kwargs["region"]: call.kwargs
+            for call in persist_history.call_args_list
+        }
+        self.assertEqual(set(persisted_by_region), {"jp", "kr"})
+        for region_key in ("jp", "kr"):
+            self.assertFalse(persisted_by_region[region_key]["market_light_snapshots"])
+            payload = persisted_by_region[region_key]["market_review_payload"]
+            target_payload = payload.get("markets", {}).get(region_key, payload)
+            self.assertNotIn("market_light", target_payload)
 
     def test_run_market_review_normalizes_single_region_snapshot_key(self) -> None:
         notifier = self._make_notifier()
@@ -845,8 +863,8 @@ class MarketReviewLocalizationTestCase(unittest.TestCase):
                     ).first()
                     self.assertIsNotNone(row)
                     self.assertEqual(row.id, saved)
-                    self.assertEqual(row.code, market_review_module.MARKET_REVIEW_HISTORY_CODE)
-                    self.assertEqual(row.name, "大盘复盘")
+                    self.assertEqual(row.code, market_review_module.get_market_review_history_code("cn"))
+                    self.assertEqual(row.name, market_review_module.get_market_review_display_name("cn"))
                     self.assertEqual(row.report_type, market_review_module.MARKET_REVIEW_REPORT_TYPE)
                     self.assertEqual(row.news_content, "## 今日大盘\n\n复盘正文")
                     self.assertIn("# 🎯 大盘复盘", row.raw_result)

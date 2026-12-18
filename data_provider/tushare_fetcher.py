@@ -34,7 +34,7 @@ from tenacity import (
     before_sleep_log,
 )
 
-from .base import BaseFetcher, DataFetchError, RateLimitError, STANDARD_COLUMNS,is_bse_code, is_st_stock, is_kc_cy_stock, normalize_stock_code, _is_hk_market
+from .base import BaseFetcher, DataFetchError, RateLimitError, STANDARD_COLUMNS, _market_tag, is_bse_code, is_st_stock, is_kc_cy_stock, normalize_stock_code, _is_hk_market
 from .realtime_types import UnifiedRealtimeQuote, ChipDistribution
 from src.config import get_config
 from src.core.trading_calendar import get_effective_trading_date
@@ -1596,8 +1596,8 @@ class TushareFetcher(BaseFetcher):
             ChipDistribution 对象（最新交易日的数据），获取失败返回 None
 
         """
-        if _is_us_code(stock_code):
-            logger.warning(f"[Tushare] TushareFetcher does not support chip distribution for US stock {stock_code}")
+        if _market_tag(stock_code) != "cn":
+            logger.warning(f"[Tushare] TushareFetcher does not support chip distribution for non-CN stock {stock_code}")
             return None
         
         if _is_etf_code(stock_code):
@@ -1644,6 +1644,7 @@ class TushareFetcher(BaseFetcher):
                 chip = ChipDistribution(
                     code=stock_code,
                     date=datetime.strptime(start_date, '%Y-%m-%d' if '-' in start_date else '%Y%m%d').strftime('%Y-%m-%d'),
+                    source="tushare",
                     profit_ratio=metrics['获利比例'],
                     avg_cost=metrics['平均成本'],
                     cost_90_low=metrics['90成本-低'],

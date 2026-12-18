@@ -42,7 +42,7 @@ describe('ReportStrategy Levels Chart', () => {
     expect(screen.queryByRole('button', { name: '价格点位图' })).not.toBeInTheDocument();
   });
 
-  it('fetches 180D daily K-line history only when clicking Levels Chart', async () => {
+  it('fetches 180D daily K-line history automatically by default and reuses cache on collapse/re-open', async () => {
     mockGetStockHistory.mockResolvedValue({
       stockCode: 'TSLA',
       period: 'daily',
@@ -58,15 +58,12 @@ describe('ReportStrategy Levels Chart', () => {
       />,
     );
 
-    expect(mockGetStockHistory).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: '价格点位图' }));
     await waitFor(() => expect(mockGetStockHistory).toHaveBeenCalledWith('TSLA', 180, 'daily'));
     expect(await screen.findByTestId('composed-chart')).toBeInTheDocument();
 
-    const toggle = screen.getByRole('button', { name: '价格点位图' });
-    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: '收回' }));
     expect(screen.queryByTestId('composed-chart')).not.toBeInTheDocument();
-    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: '价格点位图' }));
     expect(screen.getByTestId('composed-chart')).toBeInTheDocument();
     expect(mockGetStockHistory).toHaveBeenCalledTimes(1);
   });
@@ -85,7 +82,6 @@ describe('ReportStrategy Levels Chart', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '价格点位图' }));
     expect(await screen.findByText('报告点位与当前行情价格口径不一致，暂不叠加参考线。')).toBeInTheDocument();
     expect(screen.queryByTestId(/^ref-line-/)).not.toBeInTheDocument();
   });
@@ -108,7 +104,6 @@ describe('ReportStrategy Levels Chart', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '价格点位图' }));
     expect(await screen.findByText('报告点位与当前行情价格口径不一致，暂不叠加参考线。')).toBeInTheDocument();
     expect(screen.queryByTestId(/^ref-line-/)).not.toBeInTheDocument();
   });
@@ -137,10 +132,9 @@ describe('ReportStrategy Levels Chart', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '价格点位图' }));
     await waitFor(() => expect(mockGetStockHistory).toHaveBeenCalledWith('TSLA', 180, 'daily'));
 
-    // Switch to AAPL before TSLA settles
+    // Switch to AAPL before TSLA settles -> auto-fetches AAPL
     rerender(
       <ReportStrategy
         recordId={102}
@@ -149,9 +143,10 @@ describe('ReportStrategy Levels Chart', () => {
         strategy={{ idealBuy: '185', stopLoss: '175', takeProfit: '210' }}
       />,
     );
-    expect(screen.queryByTestId('composed-chart')).not.toBeInTheDocument();
+    await waitFor(() => expect(mockGetStockHistory).toHaveBeenCalledWith('AAPL', 180, 'daily'));
+    expect(await screen.findByText('192.00')).toBeInTheDocument();
 
-    // Stale TSLA response resolves and must NOT leak onto AAPL report
+    // Stale TSLA response resolves and must NOT overwrite AAPL report
     await act(async () => {
       resolveTsla({
         stockCode: 'TSLA',
@@ -159,13 +154,8 @@ describe('ReportStrategy Levels Chart', () => {
         data: [{ date: '2026-11-20', open: 220, high: 230, low: 215, close: 999 }],
       });
     });
-    expect(screen.queryByTestId('composed-chart')).not.toBeInTheDocument();
+    expect(screen.getByText('192.00')).toBeInTheDocument();
     expect(screen.queryByText('999.00')).not.toBeInTheDocument();
-
-    // Expanding AAPL fetches AAPL bars cleanly
-    fireEvent.click(screen.getByRole('button', { name: '价格点位图' }));
-    await waitFor(() => expect(mockGetStockHistory).toHaveBeenCalledWith('AAPL', 180, 'daily'));
-    expect(await screen.findByText('192.00')).toBeInTheDocument();
   });
 
   it('invalidates a request when leaving and returning to the same report', async () => {
@@ -174,6 +164,9 @@ describe('ReportStrategy Levels Chart', () => {
       .mockImplementationOnce(() => new Promise((resolve) => {
         resolveStale = resolve;
       }))
+      .mockImplementationOnce(() => Promise.resolve({
+        data: [{ date: '2026-11-20', open: 190, high: 195, low: 188, close: 192 }],
+      }))
       .mockResolvedValueOnce({
         data: [{ date: '2026-11-20', open: 220, high: 230, low: 215, close: 225 }],
       });
@@ -181,15 +174,13 @@ describe('ReportStrategy Levels Chart', () => {
     const { rerender } = render(
       <ReportStrategy recordId={104} stockCode="TSLA" strategy={{ idealBuy: '220' }} />,
     );
-    fireEvent.click(screen.getByRole('button', { name: '价格点位图' }));
     await waitFor(() => expect(mockGetStockHistory).toHaveBeenCalledTimes(1));
 
     rerender(<ReportStrategy recordId={105} stockCode="AAPL" strategy={{ idealBuy: '185' }} />);
-    rerender(<ReportStrategy recordId={104} stockCode="TSLA" strategy={{ idealBuy: '220' }} />);
+    await waitFor(() => expect(mockGetStockHistory).toHaveBeenCalledTimes(2));
 
-    const toggle = screen.getByRole('button', { name: '价格点位图' });
-    expect(toggle).toBeEnabled();
-    fireEvent.click(toggle);
+    rerender(<ReportStrategy recordId={104} stockCode="TSLA" strategy={{ idealBuy: '220' }} />);
+    await waitFor(() => expect(mockGetStockHistory).toHaveBeenCalledTimes(3));
     expect(await screen.findByText('225.00')).toBeInTheDocument();
 
     await act(async () => {
@@ -207,25 +198,23 @@ describe('ReportStrategy Levels Chart', () => {
           ? () => resolve({ data: [{ date: '2026-11-20', open: 995, high: 1000, low: 990, close: 999 }] })
           : () => reject(new Error('Stale request failed'));
       }))
+      .mockImplementationOnce(() => Promise.resolve({
+        data: [{ date: '2026-11-20', open: 190, high: 195, low: 188, close: 192 }],
+      }))
       .mockResolvedValueOnce({
         data: [{ date: '2026-11-20', open: 220, high: 230, low: 215, close: 225 }],
       });
 
     const tsla = <ReportStrategy recordId={101} stockCode="TSLA" strategy={{ idealBuy: '220' }} />;
     const { rerender } = render(tsla);
-    fireEvent.click(screen.getByRole('button', { name: '价格点位图' }));
     expect(screen.getByRole('button', { name: '加载行情...' })).toBeDisabled();
 
     rerender(<ReportStrategy recordId={102} stockCode="AAPL" strategy={{ idealBuy: '185' }} />);
-    expect(screen.getByRole('button', { name: '价格点位图' })).toBeEnabled();
-    rerender(tsla);
-    expect(mockGetStockHistory).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockGetStockHistory).toHaveBeenCalledTimes(2));
 
-    const toggle = screen.getByRole('button', { name: '价格点位图' });
-    expect(toggle).toBeEnabled();
-    fireEvent.click(toggle);
+    rerender(tsla);
+    await waitFor(() => expect(mockGetStockHistory).toHaveBeenCalledTimes(3));
     expect(await screen.findByText('225.00')).toBeInTheDocument();
-    expect(mockGetStockHistory).toHaveBeenNthCalledWith(2, 'TSLA', 180, 'daily');
 
     await act(async () => settleStale());
     expect(screen.getByText('225.00')).toBeInTheDocument();
@@ -241,7 +230,6 @@ describe('ReportStrategy Levels Chart', () => {
       });
 
     render(<ReportStrategy recordId={103} stockCode="TSLA" language="ko" strategy={{ idealBuy: '220' }} />);
-    fireEvent.click(screen.getByRole('button', { name: '가격대 차트' }));
     expect(screen.getByRole('button', { name: '시세 불러오는 중...' })).toBeDisabled();
     expect(await screen.findByText('사용할 수 있는 일봉 시세가 없습니다.')).toBeInTheDocument();
 
@@ -258,7 +246,6 @@ describe('ReportStrategy Levels Chart', () => {
       });
 
     render(<ReportStrategy recordId={103} stockCode="TSLA" language="ko" strategy={{ idealBuy: '220' }} />);
-    fireEvent.click(screen.getByRole('button', { name: '가격대 차트' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('일봉 시세를 불러오지 못했습니다.');
 
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
@@ -285,13 +272,12 @@ describe('ReportStrategy Levels Chart', () => {
       />,
     );
 
-    const toggleBtn = screen.getByRole('button', { name: '价格点位图' });
-    fireEvent.click(toggleBtn);
     expect(await screen.findByText('暂无可用的日线历史行情数据。')).toBeInTheDocument();
 
     // Collapse then re-expand -> retries fetch instead of caching empty state forever
-    fireEvent.click(toggleBtn);
-    fireEvent.click(toggleBtn);
+    fireEvent.click(screen.getByRole('button', { name: '收回' }));
+    expect(screen.queryByText('暂无可用的日线历史行情数据。')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '价格点位图' }));
     await waitFor(() => expect(mockGetStockHistory).toHaveBeenCalledTimes(2));
     expect(await screen.findByText('1505.00')).toBeInTheDocument();
   });
@@ -321,7 +307,6 @@ describe('ReportStrategy Levels Chart', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '价格点位图' }));
     expect(await screen.findByText(/未复权历史行情/)).toBeInTheDocument();
     expect(screen.queryByText(/年化波动:/)).not.toBeInTheDocument();
     expect(screen.queryByText(/回撤:/)).not.toBeInTheDocument();
@@ -398,5 +383,67 @@ describe('ReportStrategy Levels Chart', () => {
     expect(values).toEqual(['23.30—24.10元', '150.5,160港元', '23.30元–24.10元', '1,480.50–1,520.00元']);
     expect(screen.getByText('分批止盈')).toBeInTheDocument();
     expect(screen.queryByText('160港元')).not.toBeInTheDocument();
+  });
+
+  it('places date range, expand, and collapse controls in header center and renders all panel features inside expanded modal', async () => {
+    const bars = Array.from({ length: 20 }, (_, i) => ({
+      date: `2026-10-${String(i + 1).padStart(2, '0')}`,
+      open: 210 + i,
+      high: 215 + i,
+      low: 208 + i,
+      close: 212 + i,
+    }));
+    mockGetStockHistory.mockResolvedValueOnce({
+      stockCode: 'TSLA',
+      period: 'daily',
+      data: bars,
+    });
+
+    render(
+      <ReportStrategy
+        recordId={110}
+        stockCode="TSLA"
+        language="zh"
+        strategy={{
+          idealBuy: '216.55元（回踩月线）',
+          secondaryBuy: '212.40元',
+          stopLoss: '210.00元',
+          takeProfit: '229.50元',
+        }}
+      />,
+    );
+
+    const headerControls = await screen.findByTestId('strategy-header-chart-controls');
+    expect(headerControls).toHaveTextContent('2026-10-01 ~ 2026-10-20 (20D)');
+    expect(headerControls).toContainElement(screen.getByRole('button', { name: '放大' }));
+    expect(headerControls).toContainElement(screen.getByRole('button', { name: '收回' }));
+
+    // Verify order inside header: 狙击点位 -> centerControls -> 价格点位图
+    const centerWrapper = headerControls.parentElement!;
+    const headerRow = centerWrapper.parentElement!;
+    const children = Array.from(headerRow.children);
+    expect(children[0]).toHaveTextContent('狙击点位');
+    expect(children[1]).toBe(centerWrapper);
+    expect(children[2]).toHaveTextContent('价格点位图');
+
+    // Expand modal includes top price pills, timeframe/indicator controls, chart canvas, and all 4 bottom strategy cards
+    fireEvent.click(screen.getByRole('button', { name: '放大' }));
+    const modal = screen.getByTestId('price-levels-chart-modal');
+    expect(modal).toHaveTextContent('最新收盘:');
+    expect(modal).toContainElement(screen.getByRole('button', { name: '20D' }));
+    expect(modal).toContainElement(screen.getByRole('button', { name: 'RSI(14)' }));
+    expect(modal).toContainElement(screen.getByTestId('price-levels-chart-canvas'));
+    expect(modal).toHaveTextContent('理想买入');
+    expect(modal).toHaveTextContent('216.55元');
+    expect(modal).toHaveTextContent('回踩月线');
+    expect(modal).toHaveTextContent('二次买入');
+    expect(modal).toHaveTextContent('止损价位');
+    expect(modal).toHaveTextContent('止盈目标');
+    expect(modal).toContainElement(screen.getByRole('button', { name: '恢复' }));
+
+    // Restore closes modal and returns strategy cards to the card body
+    fireEvent.click(screen.getByRole('button', { name: '恢复' }));
+    expect(screen.queryByTestId('price-levels-chart-modal')).not.toBeInTheDocument();
+    expect(screen.getByText('理想买入')).toBeInTheDocument();
   });
 });
