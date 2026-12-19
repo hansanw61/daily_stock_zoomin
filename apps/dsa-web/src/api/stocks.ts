@@ -34,6 +34,75 @@ export type StockHistoryResponse = {
   ohlcSynthesized?: boolean | null;
 };
 
+export type MultiYearTaRating = 'strong_buy' | 'buy' | 'neutral' | 'sell' | 'strong_sell';
+export type MultiYearTaSignal = 'bullish' | 'neutral' | 'bearish';
+
+export type MultiYearTaDimension = {
+  key: string;
+  name: string;
+  weight: number;
+  score: number;
+  signal: MultiYearTaSignal;
+  reasons: string[];
+};
+
+export type MultiYearTaRiskPlan = {
+  latestClose: number;
+  atr14: number;
+  atrPct: number;
+  stopLoss: number;
+  takeProfit2r: number;
+  riskRewardRatio: number;
+  ma240?: number | null;
+  biasMa20Pct?: number | null;
+  pricePercentilePct?: number | null;
+  drawdownFromHighPct?: number | null;
+};
+
+export type MultiYearTaHorizonStats = {
+  horizonDays: number;
+  count: number;
+  winRatePct?: number | null;
+  avgReturnPct?: number | null;
+  medianReturnPct?: number | null;
+  worstReturnPct?: number | null;
+};
+
+export type MultiYearTaRatingBacktest = {
+  rating: MultiYearTaRating;
+  label: string;
+  totalSignals: number;
+  horizons: MultiYearTaHorizonStats[];
+};
+
+export type MultiYearTaBacktestSummary = {
+  periodStart: string;
+  periodEnd: string;
+  evaluatedDays: number;
+  buyAndHoldReturnPct: number;
+  byRating: MultiYearTaRatingBacktest[];
+};
+
+export type MultiYearTaResponse = {
+  stockCode: string;
+  asOfDate: string;
+  years: number;
+  barsCount: number;
+  dataSource: string;
+  conservativeMode: boolean;
+  score: number;
+  rawRating: MultiYearTaRating;
+  rating: MultiYearTaRating;
+  ratingLabel: string;
+  guardrailTriggered: boolean;
+  guardrailNotes: string[];
+  summaryReasons: string[];
+  dimensions: MultiYearTaDimension[];
+  riskPlan: MultiYearTaRiskPlan;
+  backtest: MultiYearTaBacktestSummary;
+  disclaimer: string;
+};
+
 export const stocksApi = {
   async extractFromImage(file: File): Promise<ExtractFromImageResponse> {
     const formData = new FormData();
@@ -88,5 +157,20 @@ export const stocksApi = {
       { params: { period, days } },
     );
     return toCamelCase<StockHistoryResponse>(response.data);
+  },
+
+  async getMultiYearTa(
+    stockCode: string,
+    years = 5,
+    conservative = true,
+  ): Promise<MultiYearTaResponse> {
+    const response = await apiClient.get<Record<string, unknown>>(
+      `/api/v1/stocks/${encodeURIComponent(stockCode)}/multi-year-ta`,
+      {
+        params: { years, conservative },
+        timeout: 30000,
+      },
+    );
+    return toCamelCase<MultiYearTaResponse>(response.data);
   },
 };

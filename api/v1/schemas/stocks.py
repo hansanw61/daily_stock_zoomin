@@ -194,3 +194,85 @@ class StockProfileResponse(BaseModel):
     portfolio: StockProfilePortfolioBlock
     monitors: StockProfileMonitorBlock
     evidence_quality: StockProfileEvidenceQuality
+
+
+MultiYearTaRating = Literal["strong_buy", "buy", "neutral", "sell", "strong_sell"]
+MultiYearTaSignal = Literal["bullish", "neutral", "bearish"]
+
+
+class MultiYearTaDimension(BaseModel):
+    """單一技術共識維度評分與說明"""
+
+    key: str = Field(..., description="維度識別鍵")
+    name: str = Field(..., description="維度名稱")
+    weight: float = Field(..., description="維度權重（0-1）")
+    score: float = Field(..., description="維度得分（0-100）")
+    signal: MultiYearTaSignal = Field(..., description="方向判讀")
+    reasons: List[str] = Field(default_factory=list, description="關鍵依據清單")
+
+
+class MultiYearTaRiskPlan(BaseModel):
+    """保守風控點位參考"""
+
+    latest_close: float = Field(..., description="最新收盤價")
+    atr14: float = Field(..., description="ATR(14) 絕對值")
+    atr_pct: float = Field(..., description="ATR(14) 百分比")
+    stop_loss: float = Field(..., description="停損參考價（-2 ATR）")
+    take_profit_2r: float = Field(..., description="2R 停利目標價（+4 ATR）")
+    risk_reward_ratio: float = Field(2.0, description="風險報酬比")
+    ma240: Optional[float] = Field(None, description="年線 MA240")
+    bias_ma20_pct: Optional[float] = Field(None, description="MA20 乖離率 (%)")
+    price_percentile_pct: Optional[float] = Field(None, description="多年期價格百分位 (%)")
+    drawdown_from_high_pct: Optional[float] = Field(None, description="距區間高點回撤 (%)")
+
+
+class MultiYearTaHorizonStats(BaseModel):
+    """單一持有期間之回測統計"""
+
+    horizon_days: int = Field(..., description="未來觀察交易日數")
+    count: int = Field(..., description="有效樣本數")
+    win_rate_pct: Optional[float] = Field(None, description="勝率 (%)")
+    avg_return_pct: Optional[float] = Field(None, description="平均報酬率 (%)")
+    median_return_pct: Optional[float] = Field(None, description="中位數報酬率 (%)")
+    worst_return_pct: Optional[float] = Field(None, description="最差報酬率 (%)")
+
+
+class MultiYearTaRatingBacktest(BaseModel):
+    """單一評級區間之歷史回測彙總"""
+
+    rating: MultiYearTaRating = Field(..., description="評級代碼")
+    label: str = Field(..., description="評級顯示名稱")
+    total_signals: int = Field(..., description="總訊號數")
+    horizons: List[MultiYearTaHorizonStats] = Field(default_factory=list, description="各持有天期統計")
+
+
+class MultiYearTaBacktestSummary(BaseModel):
+    """無前視偏差歷史回測摘要"""
+
+    period_start: str = Field(..., description="回測起始日")
+    period_end: str = Field(..., description="回測結束日")
+    evaluated_days: int = Field(..., description="回測評估天數")
+    buy_and_hold_return_pct: float = Field(..., description="同期買入持有報酬率 (%)")
+    by_rating: List[MultiYearTaRatingBacktest] = Field(default_factory=list, description="各評級統計")
+
+
+class MultiYearTaResponse(BaseModel):
+    """多年期技術共識與明日投資建議回應"""
+
+    stock_code: str = Field(..., description="股票代碼")
+    as_of_date: str = Field(..., description="資料截止日")
+    years: int = Field(..., description="回溯年數")
+    bars_count: int = Field(..., description="有效日線筆數")
+    data_source: str = Field(..., description="資料來源")
+    conservative_mode: bool = Field(..., description="是否啟用保守風控")
+    score: float = Field(..., description="綜合技術共識分數（0-100）")
+    raw_rating: MultiYearTaRating = Field(..., description="原始評級")
+    rating: MultiYearTaRating = Field(..., description="最終評級")
+    rating_label: str = Field(..., description="最終評級顯示名稱")
+    guardrail_triggered: bool = Field(False, description="是否觸發保守風控降級")
+    guardrail_notes: List[str] = Field(default_factory=list, description="保守風控說明")
+    summary_reasons: List[str] = Field(default_factory=list, description="核心結論摘要")
+    dimensions: List[MultiYearTaDimension] = Field(default_factory=list, description="五大維度明細")
+    risk_plan: MultiYearTaRiskPlan = Field(..., description="風控與點位參考")
+    backtest: MultiYearTaBacktestSummary = Field(..., description="歷史回測摘要")
+    disclaimer: str = Field(..., description="風險揭露與免責聲明")

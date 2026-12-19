@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1031.9805333333334 729.6999999999999" width="1031.9805333333334" height="729.6999999999999" style="--bg:#18181B;--fg:#F4F4F5;--line:#71717A;--muted:#A1A1AA;--surface:#27272A;--border:#3F3F46;background:var(--bg)">
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap');
+  text { font-family: 'Inter', system-ui, sans-serif; }
+  svg {
+    /* Derived from --bg and --fg (overridable via --line, --accent, etc.) */
+    --_text:          var(--fg);
+    --_text-sec:      var(--muted, color-mix(in srgb, var(--fg) 60%, var(--bg)));
+    --_text-muted:    var(--muted, color-mix(in srgb, var(--fg) 40%, var(--bg)));
+    --_text-faint:    color-mix(in srgb, var(--fg) 25%, var(--bg));
+    --_line:          var(--line, color-mix(in srgb, var(--fg) 50%, var(--bg)));
+    --_arrow:         var(--accent, color-mix(in srgb, var(--fg) 85%, var(--bg)));
+    --_node-fill:     var(--surface, color-mix(in srgb, var(--fg) 3%, var(--bg)));
+    --_node-stroke:   var(--border, color-mix(in srgb, var(--fg) 20%, var(--bg)));
+    --_group-fill:    var(--bg);
+    --_group-hdr:     color-mix(in srgb, var(--fg) 5%, var(--bg));
+    --_inner-stroke:  color-mix(in srgb, var(--fg) 12%, var(--bg));
+    --_key-badge:     color-mix(in srgb, var(--fg) 10%, var(--bg));
+  }
+</style>
+<defs>
+  <marker id="arrowhead" markerWidth="8" markerHeight="5" refX="7" refY="2.5" orient="auto">
+    <polygon points="0 0, 8 2.5, 0 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+  <marker id="arrowhead-start" markerWidth="8" markerHeight="5" refX="1" refY="2.5" orient="auto-start-reverse">
+    <polygon points="8 0, 0 2.5, 8 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+</defs>
+<polyline class="edge" data-from="Dev" data-to="GH" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="git push" points="307.7786916666666,76.9 307.77869166666665,193.2" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="GH" data-to="CB" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Trigger" points="307.77869166666665,230.10000000000002 307.77869166666665,358.40000000000003" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="CB" data-to="CR" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Build &amp; Deploy" points="307.77869166666665,395.3 307.77869166666665,487.6000000000001 375.5329333333333,487.6000000000001 375.5329333333333,499.6000000000001" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Testers" data-to="CR" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="HTTPS + Web 密碼登入" points="459.2603333333333,395.3 459.2603333333333,419.30000000000007 419.95669166666664,419.30000000000007 419.95669166666664,487.6000000000001 441.0396833333333,487.6000000000001 441.0396833333333,499.6000000000001" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Sched" data-to="CR" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="HTTP / Job 觸發大盤復盤" points="887.2725333333333,395.3 887.2725333333333,487.6000000000001 506.5464333333333,487.6000000000001 506.5464333333333,499.6000000000001" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="CR" data-to="GCS" data-style="solid" data-arrow-start="true" data-arrow-end="true" data-label="Litestream 啟動還原 / WAL 增量同步" points="362.4315833333333,536.5 362.4315833333333,548.5 165.45600000000002,548.5 165.45600000000002,640.8" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" marker-start="url(#arrowhead-start)" />
+<polyline class="edge" data-from="CR" data-to="SM" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="讀取機密變數" points="414.8369833333333,536.5 414.8369833333333,572.5 402.50149999999996,572.5 402.5014999999999,640.8" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="CR" data-to="API" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="LLM 與新聞搜尋" points="467.2423833333333,536.5 467.2423833333333,572.5 596.1985,572.5 596.1985,640.8" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="CR" data-to="GDocs" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="分析報告自動另存" points="519.6477833333333,536.5 519.6477833333333,548.5 784.2623333333332,548.5 784.2623333333332,640.8" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Testers" data-to="GDocs" data-style="dotted" data-arrow-start="false" data-arrow-end="true" data-label="手機閱讀與留言" points="503.1306666666666,395.3 503.1306666666666,475.6000000000001 759.2333666666666,475.6000000000001 759.2333666666666,516.2 860.8983666666666,516.2 860.8983666666666,616.8 862.2186666666665,616.8 862.2186666666665,640.8" fill="none" stroke="var(--_line)" stroke-width="1" stroke-dasharray="4 4" marker-end="url(#arrowhead)" />
+<g class="edge-label" data-from="Dev" data-to="GH" data-label="git push">
+  <rect x="280.77869166666665" y="119.9" width="53.884" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="307.72069166666665" y="135.05" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">git push</text>
+</g>
+<g class="edge-label" data-from="GH" data-to="CB" data-label="Trigger">
+  <rect x="280.27869166666665" y="273.1" width="54.478" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="307.5176916666666" y="288.25" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Trigger</text>
+</g>
+<g class="edge-label" data-from="CB" data-to="CR" data-label="Build &amp; Deploy">
+  <rect x="265.27869166666665" y="426.30000000000007" width="84.17800000000003" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="307.36769166666664" y="441.45000000000005" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Build &amp; Deploy</text>
+</g>
+<g class="edge-label" data-from="Testers" data-to="CR" data-label="HTTPS + Web 密碼登入">
+  <rect x="353.45669166666664" y="426.30000000000007" width="132.886" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="419.8996916666666" y="441.45000000000005" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">HTTPS + Web 密碼登入</text>
+</g>
+<g class="edge-label" data-from="Sched" data-to="CR" data-label="HTTP / Job 觸發大盤復盤">
+  <rect x="814.7725333333333" y="450.30000000000007" width="144.766" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="887.1555333333333" y="465.45000000000005" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">HTTP / Job 觸發大盤復盤</text>
+</g>
+<g class="edge-label" data-from="CR" data-to="GCS" data-label="Litestream 啟動還原 / WAL 增量同步">
+  <rect x="67.456" y="555.5" width="195.85000000000005" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="165.38100000000003" y="570.65" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Litestream 啟動還原 / WAL 增量同步</text>
+</g>
+<g class="edge-label" data-from="CR" data-to="SM" data-label="讀取機密變數">
+  <rect x="358.00149999999996" y="579.5" width="88.93" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="402.4665" y="594.65" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">讀取機密變數</text>
+</g>
+<g class="edge-label" data-from="CR" data-to="API" data-label="LLM 與新聞搜尋">
+  <rect x="545.1985" y="579.5" width="101.998" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="596.1975" y="594.65" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">LLM 與新聞搜尋</text>
+</g>
+<g class="edge-label" data-from="CR" data-to="GDocs" data-label="分析報告自動另存">
+  <rect x="727.7623333333332" y="555.5" width="112.69000000000001" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="784.1073333333333" y="570.65" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">分析報告自動另存</text>
+</g>
+<g class="edge-label" data-from="Testers" data-to="GDocs" data-label="手機閱讀與留言">
+  <rect x="810.3983666666666" y="523.2" width="100.81000000000002" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="860.8033666666665" y="538.35" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">手機閱讀與留言</text>
+</g>
+<g class="node" data-id="Dev" data-label="本機開發與 pytest" data-shape="rectangle">
+  <rect x="230.85819166666658" y="40" width="153.841" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="307.7786916666666" y="58.45" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">本機開發與 pytest</text>
+</g>
+<g class="node" data-id="GH" data-label="GitHub Repository" data-shape="rectangle">
+  <rect x="233.82219166666664" y="193.2" width="147.913" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="307.77869166666665" y="211.64999999999998" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">GitHub Repository</text>
+</g>
+<g class="node" data-id="CB" data-label="GCP Cloud Build" data-shape="rectangle">
+  <rect x="239.37969166666664" y="358.40000000000003" width="136.798" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="307.77869166666665" y="376.85" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">GCP Cloud Build</text>
+</g>
+<g class="node" data-id="CR" data-label="Cloud Run (min=0, max=1, --serve-only)" data-shape="rectangle">
+  <rect x="310.02618333333334" y="499.6000000000001" width="262.02699999999993" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="441.0396833333333" y="518.0500000000001" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Cloud Run (min=0, max=1, --serve-only)</text>
+</g>
+<g class="node" data-id="Testers" data-label="測試者 (2-5 人)" data-shape="rectangle">
+  <rect x="415.39" y="358.40000000000003" width="131.611" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="481.1955" y="376.85" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">測試者 (2-5 人)</text>
+</g>
+<g class="node" data-id="Sched" data-label="Cloud Scheduler (每日定時)" data-shape="rectangle">
+  <rect x="782.5645333333333" y="358.40000000000003" width="209.41599999999997" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="887.2725333333333" y="376.85" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Cloud Scheduler (每日定時)</text>
+</g>
+<g class="node" data-id="GCS" data-label="Cloud Storage Bucket (SQLite 備份)" data-shape="rectangle">
+  <rect x="40" y="640.8" width="250.91199999999995" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="165.45599999999996" y="659.25" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Cloud Storage Bucket (SQLite 備份)</text>
+</g>
+<g class="node" data-id="SM" data-label="GCP Secret Manager" data-shape="rectangle">
+  <rect x="318.9119999999999" y="640.8" width="167.179" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="402.5014999999999" y="659.25" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">GCP Secret Manager</text>
+</g>
+<g class="node" data-id="API" data-label="Gemini API / 搜尋 API" data-shape="rectangle">
+  <rect x="514.0909999999999" y="640.8" width="164.21499999999997" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="596.1984999999999" y="659.25" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Gemini API / 搜尋 API</text>
+</g>
+<g class="node" data-id="GDocs" data-label="Google Drive / Docs 共用資料夾" data-shape="rectangle">
+  <rect x="706.3059999999998" y="640.8" width="233.869" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="823.2404999999998" y="659.25" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Google Drive / Docs 共用資料夾</text>
+</g>
+</svg>

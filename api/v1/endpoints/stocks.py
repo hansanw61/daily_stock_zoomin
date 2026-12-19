@@ -23,6 +23,7 @@ from api.v1.schemas.stocks import (
     ExtractFromImageResponse,
     ExtractItem,
     KLineData,
+    MultiYearTaResponse,
     StockHistoryResponse,
     StockProfileResponse,
     StockQuote,
@@ -40,6 +41,7 @@ from src.services.import_parser import (
     parse_import_from_text,
 )
 from src.services.stock_service import StockService
+from src.services.multi_year_ta_service import analyze_multi_year_ta
 from src.services.stock_profile_service import InvalidStockProfileCode, StockProfileService
 from src.services.run_diagnostics import sanitize_diagnostic_text
 from src.services.system_config_service import ConfigConflictError, SystemConfigService
@@ -556,4 +558,51 @@ def get_stock_history(
                 "error": "internal_error",
                 "message": f"获取历史行情失败: {str(e)}"
             }
+        )
+
+
+@router.get(
+    "/{stock_code}/multi-year-ta",
+    response_model=MultiYearTaResponse,
+    responses={
+        200: {"description": "多年期技術共識與回測結果"},
+        404: {"description": "歷史資料不足或查無標的", "model": ErrorResponse},
+        422: {"description": "參數驗證錯誤", "model": ErrorResponse},
+        500: {"description": "伺服器錯誤", "model": ErrorResponse},
+    },
+    summary="取得多年期技術分析共識與明日建議",
+    description="以多年期調整後還權日線計算五大技術共識維度、保守風控點位與無前視偏差歷史回測",
+)
+def get_stock_multi_year_ta(
+    stock_code: str,
+    years: int = Query(5, ge=1, le=20, description="回溯年數（1-20）"),
+    conservative: bool = Query(True, description="是否啟用保守風控降級機制"),
+) -> MultiYearTaResponse:
+    """Compute multi-year technical analysis consensus and causal backtest."""
+    try:
+        result = analyze_multi_year_ta(
+            stock_code=stock_code,
+            years=years,
+            conservative=conservative,
+        )
+        return MultiYearTaResponse(**result)
+    except ValueError as exc:
+        sanitized = sanitize_diagnostic_text(str(exc), max_length=300) or "insufficient data"
+        logger.warning("Multi-year TA unavailable for %s: %s", stock_code, sanitized)
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "error": "not_found",
+                "message": str(exc),
+            },
+        )
+    except Exception as exc:
+        sanitized = sanitize_diagnostic_text(str(exc), max_length=300) or "internal multi-year ta error"
+        logger.error("Failed to compute multi-year TA for %s: %s", stock_code, sanitized)
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "error": "internal_error",
+                "message": "多年期技術分析計算失敗",
+            },
         )
