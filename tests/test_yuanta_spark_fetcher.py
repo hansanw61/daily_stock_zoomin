@@ -551,3 +551,109 @@ def test_pipeline_fetch_invalidates_non_yuanta_tw_cache():
     assert err is None
     pipeline.fetcher_manager.get_daily_data.assert_called_once()
     pipeline.db.save_daily_data.assert_called_once()
+
+
+def test_waits_for_trading_host_and_ignores_aux_socket_noise():
+    import threading
+    import time
+
+    events = []
+
+    class _OrderedTrader(_FakeTrader):
+        def Open(self, env_mode):
+            self.opened_env = env_mode
+            self.OnResponse.emit(0, 1, "", None, "即時回報Is Connected!!")
+            self.OnResponse.emit(0, 1, "", None, "台股報價Is Connected!!")
+
+            def _emit_gs():
+                time.sleep(0.05)
+                events.append("gs_connected")
+                self.OnResponse.emit(0, 1, "", None, "交易主機Is Connected!!")
+
+            threading.Thread(target=_emit_gs, daemon=True).start()
+
+        def Login(self, *args):
+            events.append("login_called")
+            return super().Login(*args)
+
+        def GetWatchListAll(self, account, quote_list, lng):
+            self.quote_calls.append((account, quote_list, lng))
+            # Simulate background socket read error during an active gRPC query.
+            self.OnResponse.emit(1, 7, "", None, "255.255.255.255 Error執行異常，RtnCode=0")
+            payload = SimpleNamespace(QueryWatchList=list(self.quote_items))
+            self.OnResponse.emit(1, 0, "GetWatchListAll", None, payload)
+            return True
+
+    quote_item = SimpleNamespace(
+        StkCode="2317",
+        StkName="鴻海",
+        DealPrice=205.0,
+        OpenPrice=202.0,
+        HighPrice=206.0,
+        LowPrice=201.0,
+        YstPrice=200.0,
+        OpenRefPrice=200.0,
+        TotalVol=52000,
+    )
+    trader = _OrderedTrader(quote_items=[quote_item])
+    fetcher = YuantaSparkFetcher(config=_make_config(), trader_factory=lambda: (trader, _fake_sdk_types()))
+
+    quote = fetcher.get_realtime_quote("2317.TW")
+    assert quote is not None
+    assert quote.name == "鴻海"
+    assert events == ["gs_connected", "login_called"]
+
+    # Auxiliary socket disconnect must NOT drop the logged-in gRPC session.
+    trader.OnResponse.emit(0, 2, "", None, "即時回報Is Disconnected")
+    assert fetcher._session._logged_in is True
+
+
+def test_open_errors_fail_fast_and_close_trader():
+    for dw_index, err_msg in (
+        (0, "無法連線交易主機"),
+        (3, "[開啟連線] 無法取得服務主機設定檔"),
+    ):
+
+        class _FailingOpenTrader(_FakeTrader):
+            def Open(self, env_mode):
+                self.opened_env = env_mode
+                self.OnResponse.emit(0, dw_index, "", None, err_msg)
+
+        trader = _FailingOpenTrader()
+        rt = YuantaSparkFetcher._build_runtime_config(_make_config())
+        session = _YuantaSparkSession(rt, trader_factory=lambda t=trader: (t, _fake_sdk_types()))
+        with pytest.raises(DataSourceUnavailableError, match="open failed"):
+            session.ensure_connected()
+        assert trader.login_args is None
+        assert trader.closed is True
+        assert session.in_cooldown() is True
+
+
+def test_login_return_false_surfaces_0112_without_retrying():
+    login_calls = []
+
+    class _PermDeniedTrader(_FakeTrader):
+        def Login(self, *args):
+            login_calls.append(args)
+            payload = SimpleNamespace(
+                LoginStatus=SimpleNamespace(
+                    MsgCode="0112",
+                    MsgContent="無此權限使用此功能(0)",
+                    Count=0,
+                )
+            )
+            self.OnResponse.emit(1, 0, "Login", None, payload)
+            return False
+
+    trader = _PermDeniedTrader()
+    rt = YuantaSparkFetcher._build_runtime_config(_make_config())
+    session = _YuantaSparkSession(rt, trader_factory=lambda: (trader, _fake_sdk_types()))
+    with pytest.raises(DataSourceUnavailableError) as exc_info:
+        session.ensure_connected()
+    msg = str(exc_info.value)
+    assert "code=0112" in msg
+    assert "無此權限使用此功能(0)" in msg
+    assert "PROD" in msg
+    assert len(login_calls) == 1
+    assert trader.closed is True
+    assert session.in_cooldown() is True

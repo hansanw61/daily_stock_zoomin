@@ -40,13 +40,19 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DEFAULT_SPARK_DIR = "./yt_spark_api"
 _DEFAULT_REQUEST_TIMEOUT_SECONDS = 15.0
 _DEFAULT_LOGIN_COOLDOWN_SECONDS = 120.0
-_DEFAULT_CONNECT_WAIT_SECONDS = 5.0
+_DEFAULT_CONNECT_WAIT_SECONDS = 30.0
+_POST_GS_CONNECT_SETTLE_SECONDS = 0.25
+_REJECTED_CALLBACK_GRACE_SECONDS = 0.3
 _MAX_LOGIN_DISPATCH_ATTEMPTS = 3
 _LOGIN_RETRY_DELAY_SECONDS = 1.0
 _POST_LOGIN_SETTLE_SECONDS = 0.5
 _MAX_KLINE_CHUNK_DAYS = 360
 _LOGIN_SUCCESS_CODES = frozenset({"0001", "00001"})
 _CERT_ERROR_HINTS = ("cert", "ca ", "ca_", "pfx", "憑證", "凭证", "簽章", "签章", "certificate")
+_NON_GS_SOCKET_LABELS = ("即時回報", "台股報價", "國內期貨報價", "國外期貨報價")
+_GS_HOST_LABEL = "交易主機"
+_GS_CONNECT_FAILED_HINT = "無法連線交易主機"
+_OPEN_CONNECT_ERROR_PREFIX = "[開啟連線]"
 
 
 def _get_config_safe(config: Any = None) -> Any:
@@ -244,6 +250,7 @@ class _YuantaRuntimeConfig:
     cert_password: Optional[str] = None
     volume_unit_multiplier: int = 1000
     request_timeout_seconds: float = _DEFAULT_REQUEST_TIMEOUT_SECONDS
+    connect_timeout_seconds: float = _DEFAULT_CONNECT_WAIT_SECONDS
     login_cooldown_seconds: float = _DEFAULT_LOGIN_COOLDOWN_SECONDS
 
     def secret_values(self) -> Tuple[Optional[str], ...]:
@@ -284,7 +291,9 @@ class _YuantaSparkSession:
         self._trader: Any = None
         self._sdk_types: Dict[str, Any] = {}
         self._logged_in = False
-        self._connected_event = threading.Event()
+        self._open_done_event = threading.Event()
+        self._gs_connected = False
+        self._open_error = ""
         self._last_system_message = ""
         self._cooldown_until = 0.0
         self._last_error = ""
@@ -369,6 +378,17 @@ class _YuantaSparkSession:
             return " (hint: set YT_CERT_PATH and YT_CERT_PASSWORD if certificate login is required)"
         return ""
 
+    def _login_error_hint(self, msg_code: Any, msg: str, dw_index: Optional[int] = None) -> str:
+        code_text = str(msg_code or "").strip()
+        if code_text == "0112":
+            return (
+                " (hint: verify Yuanta Spark API PROD permission is activated for this account; "
+                "check YT_ENV_MODE=PROD vs UAT)"
+            )
+        if code_text == "0102":
+            return " (hint: Yuanta account password may be frozen or not yet enabled)"
+        return self._cert_hint_if_needed(msg, dw_index)
+
     def _on_response(self, int_mark: Any, dw_index: Any, str_index: Any, obj_handle: Any, obj_value: Any) -> None:
         mark = _to_int_or_none(int_mark)
         dw = _to_int_or_none(dw_index)
@@ -377,29 +397,58 @@ class _YuantaSparkSession:
         if mark == 0:
             sys_msg = _sanitize_message(obj_value, self._cfg.secret_values())
             self._last_system_message = sys_msg
+            is_aux_socket = (
+                any(label in sys_msg for label in _NON_GS_SOCKET_LABELS)
+                and (_GS_HOST_LABEL not in sys_msg)
+            )
             if dw == 1:
-                self._connected_event.set()
-                logger.debug("[YuantaSpark] Connected (dwIndex=1): %s", sys_msg)
+                if not is_aux_socket:
+                    self._gs_connected = True
+                    self._open_error = ""
+                    self._open_done_event.set()
+                    logger.debug("[YuantaSpark] Trading host connected (dwIndex=1): %s", sys_msg)
+                else:
+                    logger.debug("[YuantaSpark] Auxiliary channel connected (dwIndex=1): %s", sys_msg)
+            elif dw == 0 and _GS_CONNECT_FAILED_HINT in sys_msg:
+                self._gs_connected = False
+                self._open_error = sys_msg
+                self._open_done_event.set()
+                logger.warning("[YuantaSpark] Trading host unavailable (dwIndex=0): %s", sys_msg)
             elif dw in (2, 3):
-                self._connected_event.clear()
-                self._logged_in = False
-                logger.warning("[YuantaSpark] Disconnected or network error (dwIndex=%s): %s", dw, sys_msg)
+                if _OPEN_CONNECT_ERROR_PREFIX in sys_msg:
+                    self._gs_connected = False
+                    self._logged_in = False
+                    self._open_error = sys_msg
+                    self._open_done_event.set()
+                    logger.warning("[YuantaSpark] Open connection failed (dwIndex=%s): %s", dw, sys_msg)
+                elif is_aux_socket:
+                    logger.debug("[YuantaSpark] Auxiliary channel disconnected (dwIndex=%s): %s", dw, sys_msg)
+                else:
+                    self._gs_connected = False
+                    self._logged_in = False
+                    logger.warning("[YuantaSpark] Trading host disconnected or network error (dwIndex=%s): %s", dw, sys_msg)
             else:
                 logger.debug("[YuantaSpark] System event (dwIndex=%s): %s", dw, sys_msg)
+            return
+
+        if mark == 1 and index_name == "":
+            err_msg = _sanitize_message(obj_value, self._cfg.secret_values())
+            if dw == 7 and "255.255.255.255" in err_msg:
+                logger.debug("[YuantaSpark] Ignored background socket read error (dwIndex=7): %s", err_msg)
+                return
+            with self._pending_lock:
+                pending = self._pending
+                if pending is None:
+                    return
+                pending.error_dw_index = dw
+                pending.error_message = err_msg
+                pending.event.set()
             return
 
         with self._pending_lock:
             pending = self._pending
             if pending is None:
                 return
-
-            # Official OnResponse_IO_Spec: intMark == 1 and strIndex == "" signals an error.
-            if mark == 1 and index_name == "":
-                pending.error_dw_index = dw
-                pending.error_message = _sanitize_message(obj_value, self._cfg.secret_values())
-                pending.event.set()
-                return
-
             if pending.expected_indices and index_name not in pending.expected_indices:
                 return
             if pending.expected_code and obj_value is not None:
@@ -431,6 +480,16 @@ class _YuantaSparkSession:
             try:
                 sent = sender()
                 if sent is False:
+                    # Synchronous SDK calls (e.g. Login) may emit OnResponse before returning False.
+                    pending.event.wait(_REJECTED_CALLBACK_GRACE_SECONDS)
+                    if pending.error_dw_index is not None:
+                        hint = self._cert_hint_if_needed(pending.error_message, pending.error_dw_index)
+                        raise DataFetchError(
+                            f"Yuanta Spark error for {expected_indices[0]} "
+                            f"(dwIndex={pending.error_dw_index}): {pending.error_message or 'unknown error'}{hint}"
+                        )
+                    if pending.received:
+                        return pending.received_index, pending.payload
                     detail = f": {self._last_system_message}" if self._last_system_message else ""
                     raise DataFetchError(
                         f"Yuanta Spark command {expected_indices[0]} rejected before dispatch{detail}"
@@ -450,6 +509,29 @@ class _YuantaSparkSession:
                 with self._pending_lock:
                     if self._pending is pending:
                         self._pending = None
+
+    def _close_trader_quietly(self) -> None:
+        trader = self._trader
+        was_logged_in = self._logged_in
+        self._logged_in = False
+        self._gs_connected = False
+        self._open_done_event.clear()
+        self._trader = None
+        self._handler_attached = False
+        self._response_delegate = None
+        if trader is None:
+            return
+        if was_logged_in:
+            try:
+                if hasattr(trader, "LogOut"):
+                    trader.LogOut()
+            except Exception:
+                logger.debug("[YuantaSpark] LogOut during shutdown failed", exc_info=True)
+        try:
+            if hasattr(trader, "Close"):
+                trader.Close()
+        except Exception:
+            logger.debug("[YuantaSpark] Close during shutdown failed", exc_info=True)
 
     def ensure_connected(self) -> Any:
         if self._logged_in and self._trader is not None:
@@ -488,7 +570,9 @@ class _YuantaSparkSession:
                 else:
                     env_mode = _resolve_enum_member(env_enum, ("PROD", "Production", "PRODUCTION"), "PROD")
 
-                self._connected_event.clear()
+                self._open_done_event.clear()
+                self._gs_connected = False
+                self._open_error = ""
                 self._last_system_message = ""
                 logger.info(
                     "[YuantaSpark] Opening session (env=%s, account=%s)",
@@ -497,12 +581,23 @@ class _YuantaSparkSession:
                 )
                 trader.Open(env_mode)
 
-                if self._trader_factory is None:
-                    if not self._connected_event.wait(timeout=_DEFAULT_CONNECT_WAIT_SECONDS):
-                        logger.warning(
-                            "[YuantaSpark] Connect event not received within %.1fs; proceeding with login attempt",
-                            _DEFAULT_CONNECT_WAIT_SECONDS,
+                self._open_done_event.wait(timeout=self._cfg.connect_timeout_seconds)
+                if self._open_error:
+                    raise DataSourceUnavailableError(f"Yuanta Spark open failed: {self._open_error}")
+                if not self._gs_connected:
+                    if self._trader_factory is None:
+                        raise DataSourceUnavailableError(
+                            f"Yuanta Spark trading host did not connect within {self._cfg.connect_timeout_seconds:.1f}s"
                         )
+                    logger.debug(
+                        "[YuantaSpark] Mock connect event not emitted within %.1fs; proceeding with login attempt",
+                        self._cfg.connect_timeout_seconds,
+                    )
+
+                if self._trader_factory is None:
+                    # SDK emits trading host connected just before flipping IsGsDisconnected
+                    # and constructing LoginClientHandle.
+                    time.sleep(_POST_GS_CONNECT_SETTLE_SECONDS)
 
                 def _dispatch_login_once() -> Any:
                     if self._cfg.cert_path:
@@ -515,25 +610,31 @@ class _YuantaSparkSession:
                         )
                     return trader.Login(self._cfg.account, self._cfg.password)
 
-                def _do_login() -> bool:
-                    mode_label = "certificate" if self._cfg.cert_path else "account/password"
-                    max_attempts = _MAX_LOGIN_DISPATCH_ATTEMPTS if self._trader_factory is None else 1
-                    for attempt in range(1, max_attempts + 1):
-                        logger.info(
-                            "[YuantaSpark] Logging in with %s mode (attempt %d/%d, account=%s)",
-                            mode_label,
+                mode_label = "certificate" if self._cfg.cert_path else "account/password"
+                max_attempts = _MAX_LOGIN_DISPATCH_ATTEMPTS if self._trader_factory is None else 1
+                login_resp = None
+                for attempt in range(1, max_attempts + 1):
+                    logger.info(
+                        "[YuantaSpark] Logging in with %s mode (attempt %d/%d, account=%s)",
+                        mode_label,
+                        attempt,
+                        max_attempts,
+                        _mask_secret(self._cfg.account),
+                    )
+                    try:
+                        _, login_resp = self._send_and_wait(("Login",), _dispatch_login_once)
+                        break
+                    except DataFetchError as exc:
+                        if "rejected before dispatch" not in str(exc) or attempt >= max_attempts:
+                            raise
+                        logger.debug(
+                            "[YuantaSpark] Login rejected before dispatch (attempt %d/%d); retrying in %.1fs",
                             attempt,
                             max_attempts,
-                            _mask_secret(self._cfg.account),
+                            _LOGIN_RETRY_DELAY_SECONDS,
                         )
-                        sent = _dispatch_login_once()
-                        if sent is not False:
-                            return True
-                        if attempt < max_attempts:
-                            time.sleep(_LOGIN_RETRY_DELAY_SECONDS)
-                    return False
+                        time.sleep(_LOGIN_RETRY_DELAY_SECONDS)
 
-                _, login_resp = self._send_and_wait(("Login",), _do_login)
                 status = _get_attr(login_resp, ("LoginStatus", "Status"), login_resp)
                 msg_code = _get_attr(status, ("MsgCode", "Code"), None)
                 msg_count = _get_attr(status, ("Count",), None)
@@ -542,7 +643,7 @@ class _YuantaSparkSession:
                     self._cfg.secret_values(),
                 )
                 if not _is_login_success(msg_code, msg_count):
-                    hint = self._cert_hint_if_needed(msg_content)
+                    hint = self._login_error_hint(msg_code, msg_content)
                     raise DataSourceUnavailableError(
                         f"Yuanta Spark login failed (code={msg_code}): {msg_content or 'unknown error'}{hint}"
                     )
@@ -560,11 +661,13 @@ class _YuantaSparkSession:
 
             except DataSourceUnavailableError as exc:
                 safe_msg = _sanitize_message(exc, self._cfg.secret_values())
+                self._close_trader_quietly()
                 self._enter_cooldown(safe_msg)
                 logger.warning("[YuantaSpark] Connection unavailable: %s", safe_msg)
                 raise DataSourceUnavailableError(safe_msg) from exc
             except Exception as exc:
                 safe_msg = _sanitize_message(exc, self._cfg.secret_values())
+                self._close_trader_quietly()
                 self._enter_cooldown(safe_msg)
                 logger.warning("[YuantaSpark] Login error: %s", safe_msg)
                 raise DataSourceUnavailableError(f"Yuanta Spark connection failed: {safe_msg}") from exc
@@ -705,24 +808,7 @@ class _YuantaSparkSession:
 
     def close(self) -> None:
         with self._lifecycle_lock:
-            trader = self._trader
-            self._logged_in = False
-            self._connected_event.clear()
-            self._trader = None
-            self._handler_attached = False
-            self._response_delegate = None
-            if trader is None:
-                return
-            try:
-                if hasattr(trader, "LogOut"):
-                    trader.LogOut()
-            except Exception:
-                logger.debug("[YuantaSpark] LogOut during shutdown failed", exc_info=True)
-            try:
-                if hasattr(trader, "Close"):
-                    trader.Close()
-            except Exception:
-                logger.debug("[YuantaSpark] Close during shutdown failed", exc_info=True)
+            self._close_trader_quietly()
 
 
 _SHARED_SESSION_LOCK = threading.Lock()
