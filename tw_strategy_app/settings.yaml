@@ -1,0 +1,19 @@
+server:
+  host: "127.0.0.1"
+  port: 8766
+
+data_source:
+  # 台股行情來源："yfinance" (Yahoo Finance，預設) 或 "yuanta" (元大 Spark API)
+  provider: "yfinance"
+  # 僅在 provider="yuanta" 時生效；預設 false 不靜默降級，設為 true 可在元大異常時自動備援 yfinance
+  fallback_to_yfinance: false
+  # 預設抓取日 K 交易日數
+  default_kline_days: 120
+  # 即時報價共用快取 TTL（盤中秒數；盤後與假日同交易日直接複用）
+  quote_cache_ttl_seconds: 60
+  # 台股三大法人預設查詢交易日數（TWSE/TPEx 官方免費資料）
+  institutional_days: 5
+
+watchlist:
+  # 分析成功後自動去重追加至根目錄 .env 的 STOCK_LIST
+  auto_add_env: true
