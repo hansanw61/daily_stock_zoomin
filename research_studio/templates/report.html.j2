@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{ target.label }} - 研究報告 ({{ generated_at }})</title>
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+  <style>
+    :root {
+      --bg: #f5f7fa;
+      --card: #ffffff;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+      --accent: #1d4ed8;
+      --up: #dc2626;
+      --down: #16a34a;
+      --warn-bg: #fef3c7;
+      --warn-border: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif;
+      line-height: 1.65;
+    }
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 24px 28px;
+      margin-bottom: 16px;
+    }
+    .header h1 {
+      margin: 0 0 6px;
+      font-size: 26px;
+      line-height: 1.25;
+    }
+    .meta {
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .btn-print {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 14px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-print:hover { opacity: 0.92; }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .card .label {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .card .value {
+      font-size: 20px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .up { color: var(--up); }
+    .down { color: var(--down); }
+    .section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 22px 26px;
+      margin-bottom: 16px;
+    }
+    .section h2 {
+      margin: 0 0 12px;
+      font-size: 19px;
+      border-bottom: 2px solid #eff6ff;
+      padding-bottom: 6px;
+      color: #111827;
+    }
+    .chart-box {
+      width: 100%;
+      height: 400px;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    .chart-box.small { height: 280px; }
+    .chart-print-img {
+      width: 100%;
+      height: auto;
+      display: none;
+    }
+    .empty-msg {
+      padding: 36px 16px;
+      text-align: center;
+      color: var(--muted);
+      background: #f9fafb;
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+    }
+    .analysis h2 {
+      margin-top: 24px;
+      margin-bottom: 10px;
+      font-size: 18px;
+      border-left: 4px solid var(--accent);
+      padding-left: 10px;
+      border-bottom: none;
+    }
+    .analysis h2:first-child { margin-top: 0; }
+    .analysis h3 { font-size: 15px; margin-top: 16px; }
+    .analysis table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0;
+      font-size: 14px;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    .analysis th, .analysis td {
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+    .analysis th { background: #f3f4f6; }
+    .analysis pre {
+      background: #f3f4f6;
+      padding: 12px;
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+    .sources-list {
+      margin: 6px 0 12px;
+      padding-left: 20px;
+      font-size: 14px;
+    }
+    .sources-list li { margin-bottom: 4px; word-break: break-all; }
+    .badge-ok {
+      display: inline-block;
+      background: #dcfce7;
+      color: #166534;
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      margin-right: 4px;
+    }
+    .badge-fail {
+      display: inline-block;
+      background: #fee2e2;
+      color: #991b1b;
+      font-size: 11px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      margin-right: 4px;
+    }
+    .warn-box {
+      background: var(--warn-bg);
+      border-left: 4px solid var(--warn-border);
+      padding: 10px 14px;
+      border-radius: 6px;
+      font-size: 13px;
+      margin-bottom: 12px;
+    }
+    .disclaimer {
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+      margin-top: 20px;
+    }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .btn-print { display: none !important; }
+      .header, .section, .card {
+        box-shadow: none;
+        border-color: #d1d5db;
+      }
+      .section { break-inside: auto; }
+      .chart-wrap {
+        page-break-inside: avoid;
+        break-inside: avoid;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div>
+        <h1>{{ target.label }}</h1>
+        <div class="meta">
+          代碼：{{ target.symbol }} ｜ 類型：{{ "大盤指數" if target.type == "market" else "個股" }} ｜
+          產生時間：{{ generated_at }} ｜ 模型：{{ model }}
+          {% if data_source %}｜ 行情來源：{{ data_source }}{% endif %}
+        </div>
+      </div>
+      <button class="btn-print" type="button" onclick="printReport()">列印／另存 PDF</button>
+    </div>
+
+    {% if warnings %}
+    <div class="warn-box">
+      <strong>處理提醒：</strong>
+      <ul style="margin: 4px 0 0; padding-left: 18px;">
+        {% for w in warnings %}
+        <li>{{ w }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+
+    {% if summary %}
+    {% set latest_close = summary.get("latest_close") %}
+    {% set day_chg = summary.get("day_chg_pct") %}
+    {% set chg_20d = summary.get("chg_20d_pct") %}
+    {% set ma5 = summary.get("ma5") %}
+    {% set ma20 = summary.get("ma20") %}
+    {% set ma60 = summary.get("ma60") %}
+    {% set vol_ratio = summary.get("vol_ratio_5_20") %}
+    <div class="cards">
+      <div class="card">
+        <div class="label">最新收盤 ({{ summary.get("as_of_date", "-") }})</div>
+        <div class="value">{{ latest_close if latest_close is not none else "-" }}</div>
+      </div>
+      <div class="card">
+        <div class="label">日漲跌幅</div>
+        <div class="value {% if day_chg is not none and day_chg > 0 %}up{% elif day_chg is not none and day_chg < 0 %}down{% endif %}">
+          {% if day_chg is not none %}{{ "%+.2f"|format(day_chg) }}%{% else %}-{% endif %}
+        </div>
+      </div>
+      <div class="card">
+        <div class="label">20 日漲跌幅</div>
+        <div class="value {% if chg_20d is not none and chg_20d > 0 %}up{% elif chg_20d is not none and chg_20d < 0 %}down{% endif %}">
+          {% if chg_20d is not none %}{{ "%+.2f"|format(chg_20d) }}%{% else %}-{% endif %}
+        </div>
+      </div>
+      <div class="card">
+        <div class="label">MA5 / MA20</div>
+        <div class="value" style="font-size: 16px;">{{ ma5 if ma5 is not none else "-" }} / {{ ma20 if ma20 is not none else "-" }}</div>
+      </div>
+      <div class="card">
+        <div class="label">MA60</div>
+        <div class="value">{{ ma60 if ma60 is not none else "-" }}</div>
+      </div>
+      <div class="card">
+        <div class="label">5日/20日量比</div>
+        <div class="value">{{ vol_ratio if vol_ratio is not none else "-" }}</div>
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="section chart-wrap">
+      <h2>K 線與成交量走勢</h2>
+      {% if kline.dates %}
+      <div id="kline-chart" class="chart-box"></div>
+      <img id="kline-print-img" class="chart-print-img" alt="K 線與成交量走勢圖" />
+      {% else %}
+      <div class="empty-msg">本次無可用 K 線資料</div>
+      {% endif %}
+    </div>
+
+    {% if institutional %}
+    <div class="section chart-wrap">
+      <h2>三大法人買賣超（單位：張）</h2>
+      <div id="inst-chart" class="chart-box small"></div>
+      <img id="inst-print-img" class="chart-print-img" alt="三大法人買賣超圖" />
+    </div>
+    {% endif %}
+
+    <div class="section analysis">
+      {{ analysis_html | safe }}
+    </div>
+
+    <div class="section">
+      <h2>資料來源與執行紀錄</h2>
+
+      <h3>附帶 PDF 研究報告</h3>
+      {% if pdf_names %}
+      <ul class="sources-list">
+        {% for name in pdf_names %}
+        <li>{{ name }}</li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="meta">本次未附帶 PDF 研究報告。</p>
+      {% endif %}
+
+      <h3>公開網頁摘錄</h3>
+      {% if web_sources %}
+      <ul class="sources-list">
+        {% for ws in web_sources %}
+        <li>
+          {% if ws.ok %}<span class="badge-ok">成功</span>{% else %}<span class="badge-fail">失敗</span>{% endif %}
+          <a href="{{ ws.url }}" target="_blank" rel="noopener noreferrer">{{ ws.title or ws.url }}</a>
+          {% if not ws.ok and ws.error %} — <span class="meta">{{ ws.error }}</span>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="meta">本次未設定或輸入公開網址。</p>
+      {% endif %}
+
+      <h3>Google Search Grounding 來源</h3>
+      {% if grounding_sources %}
+      <ul class="sources-list">
+        {% for gs in grounding_sources %}
+        <li><a href="{{ gs.uri }}" target="_blank" rel="noopener noreferrer">{{ gs.title }}</a></li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="meta">無額外搜尋來源。</p>
+      {% endif %}
+
+      {% if errors %}
+      <h3>資料收集錯誤</h3>
+      <ul class="sources-list">
+        {% for err in errors %}
+        <li>{{ err }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+
+    <div class="disclaimer">
+      本報告由 Research Studio 透過公開數據與 Gemini 模型自動彙整，僅供個人研究參考，不構成任何投資建議。
+    </div>
+  </div>
+
+  <script>
+    const KLINE_DATA = {{ kline | tojson }};
+    const INST_DATA = {{ institutional | tojson }};
+    const chartEntries = [];
+
+    function renderUnavailable(divId, message) {
+      const el = document.getElementById(divId);
+      if (el) {
+        el.className = "empty-msg";
+        el.textContent = message;
+      }
+    }
+
+    function initCharts() {
+      if (typeof echarts === "undefined") {
+        if (KLINE_DATA && KLINE_DATA.dates && KLINE_DATA.dates.length) {
+          renderUnavailable("kline-chart", "圖表需連網載入 ECharts");
+        }
+        if (INST_DATA && INST_DATA.length) {
+          renderUnavailable("inst-chart", "圖表需連網載入 ECharts");
+        }
+        return;
+      }
+
+      if (KLINE_DATA && KLINE_DATA.dates && KLINE_DATA.dates.length) {
+        const div = document.getElementById("kline-chart");
+        const img = document.getElementById("kline-print-img");
+        const chart = echarts.init(div);
+        chart.setOption({
+          animation: false,
+          tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
+          legend: { data: ["K線", "MA5", "MA20", "MA60"], top: 4 },
+          axisPointer: { link: [{ xAxisIndex: "all" }] },
+          grid: [
+            { left: 60, right: 20, top: 40, height: "54%" },
+            { left: 60, right: 20, top: "73%", height: "16%" }
+          ],
+          xAxis: [
+            { type: "category", data: KLINE_DATA.dates, boundaryGap: false, axisLine: { onZero: false } },
+            { type: "category", gridIndex: 1, data: KLINE_DATA.dates, boundaryGap: false, axisLabel: { show: false } }
+          ],
+          yAxis: [
+            { scale: true, splitArea: { show: true } },
+            { scale: true, gridIndex: 1, splitNumber: 2, axisLabel: { show: false } }
+          ],
+          dataZoom: [
+            { type: "inside", xAxisIndex: [0, 1], start: 30, end: 100 },
+            { show: true, xAxisIndex: [0, 1], type: "slider", bottom: 4, start: 30, end: 100 }
+          ],
+          series: [
+            {
+              name: "K線",
+              type: "candlestick",
+              data: KLINE_DATA.ohlc,
+              itemStyle: {
+                color: "#dc2626",
+                color0: "#16a34a",
+                borderColor: "#dc2626",
+                borderColor0: "#16a34a"
+              }
+            },
+            { name: "MA5", type: "line", data: KLINE_DATA.ma5, smooth: true, showSymbol: false, lineStyle: { width: 1.4 } },
+            { name: "MA20", type: "line", data: KLINE_DATA.ma20, smooth: true, showSymbol: false, lineStyle: { width: 1.4 } },
+            { name: "MA60", type: "line", data: KLINE_DATA.ma60, smooth: true, showSymbol: false, lineStyle: { width: 1.4 } },
+            {
+              name: "成交量",
+              type: "bar",
+              xAxisIndex: 1,
+              yAxisIndex: 1,
+              data: KLINE_DATA.volume,
+              itemStyle: { color: "#93c5fd" }
+            }
+          ]
+        });
+        chartEntries.push({ chart, div, img });
+      }
+
+      if (INST_DATA && INST_DATA.length) {
+        const div = document.getElementById("inst-chart");
+        const img = document.getElementById("inst-print-img");
+        const chart = echarts.init(div);
+        chart.setOption({
+          animation: false,
+          tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
+          legend: { data: ["外資", "投信", "自營商", "合計"], top: 4 },
+          grid: { left: 65, right: 24, top: 42, bottom: 32 },
+          xAxis: { type: "category", data: INST_DATA.map((d) => d.date) },
+          yAxis: { type: "value", name: "張" },
+          series: [
+            { name: "外資", type: "bar", stack: "total", data: INST_DATA.map((d) => d.foreign), itemStyle: { color: "#2563eb" } },
+            { name: "投信", type: "bar", stack: "total", data: INST_DATA.map((d) => d.trust), itemStyle: { color: "#f59e0b" } },
+            { name: "自營商", type: "bar", stack: "total", data: INST_DATA.map((d) => d.dealer), itemStyle: { color: "#10b981" } },
+            { name: "合計", type: "line", data: INST_DATA.map((d) => d.total), lineStyle: { width: 2, color: "#111827" }, itemStyle: { color: "#111827" } }
+          ]
+        });
+        chartEntries.push({ chart, div, img });
+      }
+
+      window.addEventListener("resize", () => {
+        chartEntries.forEach(({ chart }) => chart.resize());
+      });
+    }
+
+    function toImages() {
+      chartEntries.forEach(({ chart, div, img }) => {
+        try {
+          img.src = chart.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: "#ffffff" });
+          img.style.display = "block";
+          div.style.display = "none";
+        } catch (err) {
+          console.warn("Failed to convert chart to image:", err);
+        }
+      });
+    }
+
+    function restoreCharts() {
+      chartEntries.forEach(({ chart, div, img }) => {
+        img.style.display = "none";
+        div.style.display = "block";
+        chart.resize();
+      });
+    }
+
+    function printReport() {
+      toImages();
+      setTimeout(() => window.print(), 80);
+    }
+
+    window.addEventListener("beforeprint", toImages);
+    window.addEventListener("afterprint", restoreCharts);
+    document.addEventListener("DOMContentLoaded", initCharts);
+  </script>
+</body>
+</html>

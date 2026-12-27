@@ -1372,6 +1372,15 @@ class Config:
     futu_opend_host: Optional[str] = None
     futu_opend_port: int = 11111
     futu_hk_realtime_source_priority: str = "futu,longbridge,akshare,yfinance"
+    yt_account: Optional[str] = None
+    yt_password: Optional[str] = None
+    yt_spark_dir: str = "./yt_spark_api"
+    yt_env_mode: str = "PROD"
+    yt_cert_path: Optional[str] = None
+    yt_cert_password: Optional[str] = None
+    yt_priority: int = 1
+    yt_disable_tw_yfinance: bool = True
+    yt_volume_unit_multiplier: int = 1000
     mx_apikey: Optional[str] = None
     mx_priority: int = 6
     finnhub_api_key: Optional[str] = None
@@ -2341,6 +2350,15 @@ class Config:
             futu_opend_host=os.getenv('FUTU_OPEND_HOST') or None,
             futu_opend_port=parse_env_int(os.getenv('FUTU_OPEND_PORT'), 11111, field_name='FUTU_OPEND_PORT', minimum=1, maximum=65535),
             futu_hk_realtime_source_priority=os.getenv('FUTU_HK_REALTIME_SOURCE_PRIORITY', 'futu,longbridge,akshare,yfinance'),
+            yt_account=(os.getenv('YT_ACCOUNT') or '').strip() or None,
+            yt_password=(os.getenv('YT_PASSWORD') or '').strip() or None,
+            yt_spark_dir=(os.getenv('YT_SPARK_DIR') or './yt_spark_api').strip() or './yt_spark_api',
+            yt_env_mode=(os.getenv('YT_ENV_MODE') or 'PROD').strip().upper() or 'PROD',
+            yt_cert_path=(os.getenv('YT_CERT_PATH') or '').strip() or None,
+            yt_cert_password=(os.getenv('YT_CERT_PASSWORD') or '').strip() or None,
+            yt_priority=parse_env_int(os.getenv('YT_PRIORITY'), 1, field_name='YT_PRIORITY', minimum=0),
+            yt_disable_tw_yfinance=parse_env_bool(os.getenv('YT_DISABLE_TW_YFINANCE'), default=True),
+            yt_volume_unit_multiplier=parse_env_int(os.getenv('YT_VOLUME_UNIT_MULTIPLIER'), 1000, field_name='YT_VOLUME_UNIT_MULTIPLIER', minimum=1),
             mx_apikey=os.getenv('MX_APIKEY') or None,
             mx_priority=parse_env_int(os.getenv('MX_PRIORITY'), 6, field_name='MX_PRIORITY', minimum=0),
             finnhub_api_key=os.getenv('FINNHUB_API_KEY') or None,

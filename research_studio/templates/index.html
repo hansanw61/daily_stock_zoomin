@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Research Studio — 個人研究報告工作台</title>
+  <style>
+    :root {
+      --bg: #f5f7fa;
+      --card: #ffffff;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --border: #d1d5db;
+      --accent: #1d4ed8;
+      --accent-soft: #eff6ff;
+      --err-bg: #fee2e2;
+      --err-text: #991b1b;
+      --ok-bg: #dcfce7;
+      --ok-text: #166534;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px 16px 64px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif;
+    }
+    .wrap { max-width: 720px; margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 24px; }
+    .subtitle { margin: 0 0 22px; color: var(--muted); font-size: 14px; }
+    .card {
+      background: var(--card);
+      border: 1px solid #e5e7eb;
+      border-radius: 12px;
+      padding: 22px 24px;
+      margin-bottom: 18px;
+    }
+    label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+    select, textarea {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 14px;
+      font-family: inherit;
+      background: #fff;
+    }
+    .field { margin-bottom: 18px; }
+    .dropzone {
+      border: 2px dashed var(--border);
+      border-radius: 10px;
+      padding: 26px 16px;
+      text-align: center;
+      color: var(--muted);
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .dropzone.dragover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .file-list {
+      list-style: none;
+      padding: 0;
+      margin: 10px 0 0;
+    }
+    .file-list li {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #f9fafb;
+      border: 1px solid #e5e7eb;
+      border-radius: 6px;
+      padding: 6px 10px;
+      margin-bottom: 6px;
+      font-size: 13px;
+    }
+    .file-remove {
+      background: none;
+      border: none;
+      color: #b91c1c;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .btn-primary {
+      width: 100%;
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 12px 16px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+    .status {
+      margin-top: 14px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 14px;
+      display: none;
+    }
+    .status.info { display: block; background: var(--accent-soft); color: #1e40af; }
+    .status.ok { display: block; background: var(--ok-bg); color: var(--ok-text); }
+    .status.err { display: block; background: var(--err-bg); color: var(--err-text); }
+    .history-list { list-style: none; padding: 0; margin: 0; }
+    .history-list li {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 0;
+      border-bottom: 1px solid #f3f4f6;
+      font-size: 14px;
+    }
+    .history-list li:last-child { border-bottom: none; }
+    .history-list a { color: var(--accent); text-decoration: none; }
+    .history-list a:hover { text-decoration: underline; }
+    .mtime { color: var(--muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Research Studio</h1>
+    <p class="subtitle">選擇標的、拖放 PDF 研報，一鍵產出含互動圖表與籌碼數據的單檔 HTML 報告。</p>
+
+    <div class="card">
+      <form id="report-form">
+        <div class="field">
+          <label for="target-select">1. 分析標的</label>
+          <select id="target-select" name="target_id" required>
+            <option value="">載入中...</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label>2. PDF 研究報告（選填，可多檔拖放）</label>
+          <div id="dropzone" class="dropzone">
+            拖放 PDF 檔案到此處，或點擊選擇檔案（最多 10 份，單檔上限 50MB）
+            <input id="file-input" type="file" accept=".pdf,application/pdf" multiple hidden />
+          </div>
+          <ul id="file-list" class="file-list"></ul>
+        </div>
+
+        <div class="field">
+          <label for="urls-input">3. 補充公開網址（選填，每行一個）</label>
+          <textarea id="urls-input" name="urls" rows="3" placeholder="https://..."></textarea>
+        </div>
+
+        <button id="submit-btn" class="btn-primary" type="submit">產生報告</button>
+        <div id="status" class="status"></div>
+      </form>
+    </div>
+
+    <div class="card">
+      <label style="margin-bottom: 10px;">最近報告</label>
+      <ul id="history-list" class="history-list">
+        <li class="mtime">載入中...</li>
+      </ul>
+    </div>
+  </div>
+
+  <script>
+    const selectedFiles = [];
+    const targetSelect = document.getElementById("target-select");
+    const dropzone = document.getElementById("dropzone");
+    const fileInput = document.getElementById("file-input");
+    const fileList = document.getElementById("file-list");
+    const urlsInput = document.getElementById("urls-input");
+    const submitBtn = document.getElementById("submit-btn");
+    const statusBox = document.getElementById("status");
+    const historyList = document.getElementById("history-list");
+    const form = document.getElementById("report-form");
+
+    let timerId = null;
+
+    function formatSize(bytes) {
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + " KB";
+      return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+    }
+
+    function renderFiles() {
+      fileList.innerHTML = "";
+      selectedFiles.forEach((file, idx) => {
+        const li = document.createElement("li");
+        const span = document.createElement("span");
+        span.textContent = file.name + " (" + formatSize(file.size) + ")";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "file-remove";
+        btn.textContent = "移除";
+        btn.addEventListener("click", () => {
+          selectedFiles.splice(idx, 1);
+          renderFiles();
+        });
+        li.appendChild(span);
+        li.appendChild(btn);
+        fileList.appendChild(li);
+      });
+    }
+
+    function addFiles(list) {
+      for (const file of list) {
+        if (!file.name.toLowerCase().endsWith(".pdf")) continue;
+        selectedFiles.push(file);
+      }
+      renderFiles();
+    }
+
+    function setStatusText(type, text) {
+      statusBox.className = "status " + type;
+      statusBox.textContent = text;
+    }
+
+    async function loadTargets() {
+      try {
+        const resp = await fetch("/api/targets");
+        const data = await resp.json();
+        targetSelect.innerHTML = "";
+        data.forEach((t) => {
+          const opt = document.createElement("option");
+          opt.value = t.id;
+          opt.textContent = t.label + " [" + t.symbol + "]";
+          targetSelect.appendChild(opt);
+        });
+      } catch (err) {
+        targetSelect.innerHTML = '<option value="">無法載入選單</option>';
+      }
+    }
+
+    async function loadHistory() {
+      try {
+        const resp = await fetch("/api/reports");
+        const data = await resp.json();
+        historyList.innerHTML = "";
+        if (!data.length) {
+          const li = document.createElement("li");
+          li.className = "mtime";
+          li.textContent = "尚未產生報告";
+          historyList.appendChild(li);
+          return;
+        }
+        data.forEach((item) => {
+          const li = document.createElement("li");
+          const a = document.createElement("a");
+          a.href = item.url;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = item.filename;
+          const span = document.createElement("span");
+          span.className = "mtime";
+          span.textContent = item.mtime;
+          li.appendChild(a);
+          li.appendChild(span);
+          historyList.appendChild(li);
+        });
+      } catch (err) {
+        historyList.innerHTML = '<li class="mtime">無法載入最近報告</li>';
+      }
+    }
+
+    dropzone.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", () => {
+      addFiles(fileInput.files);
+      fileInput.value = "";
+    });
+    dropzone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropzone.classList.add("dragover");
+    });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      if (e.dataTransfer && e.dataTransfer.files) {
+        addFiles(e.dataTransfer.files);
+      }
+    });
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!targetSelect.value) {
+        setStatusText("err", "請先選擇分析標的。");
+        return;
+      }
+
+      const fd = new FormData();
+      fd.append("target_id", targetSelect.value);
+      fd.append("urls", urlsInput.value || "");
+      selectedFiles.forEach((file) => fd.append("files", file, file.name));
+
+      const startedAt = Date.now();
+      submitBtn.disabled = true;
+      setStatusText("info", "正在收集數據與呼叫 Gemini 生成報告（約需 1–3 分鐘），已經過 0 秒...");
+      timerId = setInterval(() => {
+        const secs = Math.floor((Date.now() - startedAt) / 1000);
+        setStatusText("info", "正在收集數據與呼叫 Gemini 生成報告（約需 1–3 分鐘），已經過 " + secs + " 秒...");
+      }, 1000);
+
+      try {
+        const resp = await fetch("/api/reports", { method: "POST", body: fd });
+        const payload = await resp.json();
+        if (!resp.ok) {
+          throw new Error(payload.detail || "報告產生失敗");
+        }
+        const safeUrl = payload.url;
+        const link = document.createElement("a");
+        link.href = safeUrl;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = payload.filename;
+        statusBox.className = "status ok";
+        statusBox.textContent = "報告已產生：";
+        statusBox.appendChild(link);
+        if (payload.warnings && payload.warnings.length) {
+          const w = document.createElement("div");
+          w.style.marginTop = "6px";
+          w.style.fontSize = "12px";
+          w.textContent = "提醒：" + payload.warnings.join("；");
+          statusBox.appendChild(w);
+        }
+        window.open(safeUrl, "_blank", "noopener");
+        loadHistory();
+      } catch (err) {
+        setStatusText("err", "錯誤：" + err.message);
+      } finally {
+        if (timerId) {
+          clearInterval(timerId);
+          timerId = null;
+        }
+        submitBtn.disabled = false;
+      }
+    });
+
+    loadTargets();
+    loadHistory();
+  </script>
+</body>
+</html>

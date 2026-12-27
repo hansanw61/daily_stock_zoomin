@@ -105,6 +105,7 @@ class RealtimeSource(Enum):
     STOOQ = "stooq"                 # Stooq 美股兜底
     LONGBRIDGE = "longbridge"       # 长桥（美股/港股兜底）
     FUTU = "futu"                   # 富途 OpenD（港股）
+    YUANTA_SPARK = "yuanta_spark"   # Yuanta Securities Spark API (Taiwan)
     YFINANCE = "yfinance"           # Yahoo Finance
     DAILY_CLOSE = "local_daily_close"  # 本地最新日线收盘兜底
     FALLBACK = "fallback"           # 降级兜底

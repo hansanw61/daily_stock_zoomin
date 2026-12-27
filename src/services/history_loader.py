@@ -199,6 +199,20 @@ def load_history_df(
     try:
         db = get_db()
         _code, bars = _select_best_bars(db, stock_code, start, end, identity)
+        if bars:
+            from data_provider.base import DataFetcherManager, _market_tag
+
+            _, cand_norm = _history_code_candidates(stock_code, identity)
+            if _market_tag(cand_norm) == "tw" and DataFetcherManager._is_tw_yfinance_disabled():
+                if any(
+                    getattr(bar, "data_source", None) != "YuantaSparkFetcher"
+                    for bar in bars
+                ):
+                    logger.info(
+                        "load_history_df(%s): discarding non-Yuanta Taiwan cache bars",
+                        stock_code,
+                    )
+                    bars = []
         min_threshold = min_records if min_records is not None else _CACHE_MIN_RECORDS
         required_records = max(min(days, min_threshold), 1)
         latest_date = max((_bar_date(bar) for bar in bars), default=date.min)

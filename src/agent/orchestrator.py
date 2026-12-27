@@ -1104,6 +1104,10 @@ class AgentOrchestrator:
 
         if self.mode == "quick":
             return [technical, decision]
+        elif ctx.meta.get("skip_news_search"):
+            if self.mode in ("full", "specialist"):
+                return [technical, risk, decision]
+            return [technical, decision]
         elif self.mode == "standard":
             return [technical, intel, decision]
         elif self.mode == "full":
@@ -1628,6 +1632,8 @@ class AgentOrchestrator:
             ctx.meta["skills_requested"] = requested_skills or []
             ctx.meta["strategies_requested"] = requested_skills or []
             ctx.meta["report_language"] = normalize_report_language(context.get("report_language", "zh"))
+            if context.get("skip_news_search"):
+                ctx.meta["skip_news_search"] = True
             if context.get("market_phase_context"):
                 ctx.meta["market_phase_context"] = context["market_phase_context"]
             daily_market_context = context.get("daily_market_context")

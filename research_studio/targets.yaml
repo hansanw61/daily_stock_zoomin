@@ -1,0 +1,40 @@
+settings:
+  model: ""            # Empty = auto: litellm_model without "gemini/" prefix, else cfg.gemini_model
+  kline_days: 120
+  institutional_days: 10
+  url_timeout_seconds: 8
+  url_max_chars: 6000
+  inline_pdf_max_mb: 15
+  output_dir: "reports/research"
+  host: "127.0.0.1"
+  port: 8765
+
+targets:
+  - id: tw_market
+    label: "台股大盤（加權指數）"
+    type: market
+    market: tw
+    symbol: "^TWII"
+    public_urls:
+      - "https://news.cnyes.com/news/cat/tw_stock"
+  - id: tw_2317
+    label: "鴻海（2317.TW）"
+    type: stock
+    market: tw
+    symbol: "2317.TW"
+    fetch_institutional: true
+    public_urls:
+      - "https://tw.stock.yahoo.com/quote/2317.TW/news"
+  - id: tw_2330
+    label: "台積電（2330.TW）"
+    type: stock
+    market: tw
+    symbol: "2330.TW"
+    fetch_institutional: true
+    public_urls: []
+  - id: us_market
+    label: "美股大盤（S&P 500）"
+    type: market
+    market: us
+    symbol: "^GSPC"
+    public_urls: []

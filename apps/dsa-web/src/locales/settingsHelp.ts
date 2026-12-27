@@ -415,6 +415,51 @@ const settingsHelpZhCN: SettingsHelpMap = {
     impact: ['只影响港股实时行情，不改变 A 股实时数据源优先级。'],
     notes: ['未配置 Futu OpenD 时会自动跳过 futu。'],
   },
+  'settings.data_source.YT_ACCOUNT': {
+    title: '元大 Spark API 账号',
+    summary: '配置元大证券 Spark API 账号（例如 S + 分公司代码 + 账号），仅用于台股只读行情查询。',
+    usage: '与 YT_PASSWORD 同时配置后启用 YuantaSparkFetcher，不导入也不调用任何下单接口。',
+  },
+  'settings.data_source.YT_PASSWORD': {
+    title: '元大 Spark API 密码',
+    summary: '配置元大证券 Spark API 登录密码，按敏感凭据保存。',
+    usage: '仅在本地请求台股行情并建立 Spark API 会话时使用，日志输出会严格脱敏。',
+  },
+  'settings.data_source.YT_SPARK_DIR': {
+    title: '元大 Spark API SDK 目录',
+    summary: '指定包含 YuantaSparkAPI.dll 及其 .NET 8 依赖文件的目录。',
+    usage: '默认 ./yt_spark_api，相对路径相对于项目根目录解析。',
+  },
+  'settings.data_source.YT_ENV_MODE': {
+    title: '元大 Spark API 连接环境',
+    summary: '选择元大 Spark API 环境模式：PROD（正式）或 UAT（测试）。',
+    usage: '默认 PROD；仅在测试环境验证时改为 UAT。',
+  },
+  'settings.data_source.YT_CERT_PATH': {
+    title: '元大 Spark API 凭证路径',
+    summary: '可选：配置凭证文件路径（Windows 通常可留空）。',
+    usage: '填写后会切换为 4 参数 Login(cert_path, cert_password, account, password)。',
+  },
+  'settings.data_source.YT_CERT_PASSWORD': {
+    title: '元大 Spark API 凭证密码',
+    summary: '可选：配置 YT_CERT_PATH 对应的凭证密码，按敏感凭据保存。',
+    usage: '仅在设置 YT_CERT_PATH 时使用。',
+  },
+  'settings.data_source.YT_PRIORITY': {
+    title: '元大 Spark API 优先级',
+    summary: '配置 YuantaSparkFetcher 在台股数据源中的数值优先级。',
+    usage: '默认 1，数字越小越优先。',
+  },
+  'settings.data_source.YT_DISABLE_TW_YFINANCE': {
+    title: '台股停用 Yahoo Finance',
+    summary: '在已配置元大 Spark API 时，是否彻底禁用台股（.TW/.TWO）的 yfinance 请求与 fallback。',
+    usage: '默认 true；保留免费官方 TWSE/TPEx 三大法人数据源，不走 Yahoo。',
+  },
+  'settings.data_source.YT_VOLUME_UNIT_MULTIPLIER': {
+    title: '元大台股成交量换算倍率',
+    summary: '将元大 Spark API 返回的台股成交量统一换算为股数。',
+    usage: '若原始返回单位为张请设为 1000（默认），若已是股请设为 1。',
+  },
   'settings.data_source.search_api_keys': {
     title: '搜索服务 API Key',
     summary: '配置新闻与搜索增强所需的第三方搜索服务密钥。',
@@ -1752,6 +1797,51 @@ const settingsHelpEnUS: SettingsHelpMap = {
     valueNotes: ['Earlier providers are tried first; failures fall back automatically.'],
     impact: ['Affects HK realtime quotes only, not A-share realtime priority.'],
     notes: ['The futu entry is skipped when OpenD is not configured.'],
+  },
+  'settings.data_source.YT_ACCOUNT': {
+    title: 'Yuanta Spark API Account',
+    summary: 'Yuanta Securities account ID for Spark API (e.g. S + branch code + account number), used strictly for read-only Taiwan market data.',
+    usage: 'Configure together with YT_PASSWORD to enable YuantaSparkFetcher. No order/trading APIs are imported or exposed.',
+  },
+  'settings.data_source.YT_PASSWORD': {
+    title: 'Yuanta Spark API Password',
+    summary: 'Password for the Yuanta Spark API account, stored as a sensitive credential.',
+    usage: 'Used only when opening a local Spark API session for Taiwan market data; masked in all logs.',
+  },
+  'settings.data_source.YT_SPARK_DIR': {
+    title: 'Yuanta Spark API SDK Directory',
+    summary: 'Directory containing YuantaSparkAPI.dll and its companion .NET 8 libraries.',
+    usage: 'Defaults to ./yt_spark_api; relative paths are resolved from the repository root.',
+  },
+  'settings.data_source.YT_ENV_MODE': {
+    title: 'Yuanta Spark API Environment',
+    summary: 'Selects the Yuanta Spark API connection environment: PROD (live) or UAT (test).',
+    usage: 'Defaults to PROD; switch to UAT only when testing against the sandbox environment.',
+  },
+  'settings.data_source.YT_CERT_PATH': {
+    title: 'Yuanta Spark API Certificate Path',
+    summary: 'Optional path to a certificate file (typically not required on Windows).',
+    usage: 'When set, switches login to the 4-argument Login(cert_path, cert_password, account, password) form.',
+  },
+  'settings.data_source.YT_CERT_PASSWORD': {
+    title: 'Yuanta Spark API Certificate Password',
+    summary: 'Optional password for YT_CERT_PATH, stored as a sensitive credential.',
+    usage: 'Used only when YT_CERT_PATH is configured.',
+  },
+  'settings.data_source.YT_PRIORITY': {
+    title: 'Yuanta Spark API Priority',
+    summary: 'Numeric priority for YuantaSparkFetcher on Taiwan stocks.',
+    usage: 'Defaults to 1; lower numbers are tried first.',
+  },
+  'settings.data_source.YT_DISABLE_TW_YFINANCE': {
+    title: 'Disable Yahoo Finance for Taiwan Stocks',
+    summary: 'Blocks all yfinance requests and fallbacks for .TW/.TWO stocks when Yuanta Spark API is active.',
+    usage: 'Defaults to true. Keeps the free official TWSE/TPEx institutional feed active without touching Yahoo.',
+  },
+  'settings.data_source.YT_VOLUME_UNIT_MULTIPLIER': {
+    title: 'Yuanta Spark API Volume Unit Multiplier',
+    summary: 'Multiplier used to normalize raw Taiwan volume into shares.',
+    usage: 'Set to 1000 (default) when raw volume is in lots (張), or 1 when already in shares (股).',
   },
   'settings.data_source.stock_index_remote': {
     title: 'Remote Stock Index',

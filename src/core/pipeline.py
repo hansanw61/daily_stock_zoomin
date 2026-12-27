@@ -651,6 +651,16 @@ class StockAnalysisPipeline:
                 cached_rows = self.db.get_latest_data(code, days=60)
                 if any(getattr(row, "data_source", None) != "YfinanceFetcher" for row in cached_rows):
                     force_refresh = True
+            elif get_market_for_stock(code) == "tw" and DataFetcherManager._is_tw_yfinance_disabled(self.config):
+                # Never mix legacy Yahoo Finance bars with Yuanta Spark API bars.
+                cached_rows = self.db.get_latest_data(code, days=60)
+                if any(getattr(row, "data_source", None) != "YuantaSparkFetcher" for row in cached_rows):
+                    logger.info(
+                        "%s(%s) invalidating non-Yuanta Taiwan daily cache for full refresh",
+                        stock_name,
+                        code,
+                    )
+                    force_refresh = True
             if not force_refresh and self.db.has_today_data(code, target_date):
                 logger.info(
                     f"{stock_name}({code}) {target_date} data already exists, skipping fetch (resume)"
@@ -1087,90 +1097,99 @@ class StockAnalysisPipeline:
                 )
 
             # Step 4: 多维度情报搜索（最新消息+风险排查+业绩预期）
+            skip_news = self._should_skip_news_for_quant_skills()
             news_context = None
-            persisted_intelligence_context = self._load_persisted_intelligence_context(
-                code=code,
-                stock_name=stock_name,
-                market=market or "cn",
-            )
-            news_result_count: Optional[int] = None
-            self._emit_progress(46, f"{stock_name}：正在检索新闻与舆情")
-            if self.search_service is not None and self.search_service.is_available:
-                logger.info(f"{log_stock_name}({code}) starting multi-dimensional intelligence search...")
-
-                # 检索已发起：此后即使一条都没拿到，也是「执行了但零命中」而非
-                # 「未执行检索」。若停留在 None，搜索源全线失败这一最该提示的场景
-                # 反而不会提示。
-                news_result_count = 0
-
-                # 使用多维度搜索（最多5次搜索）
-                # 指数目标：查询 subject 仅用注册表中文名称，不把 canonical code /
-                # 六码机器码带入查询（Story 1.5 V7）。
-                if _is_current_stock_cancelled():
-                    return None
-                intel_results = self.search_service.search_comprehensive_intel(
-                    stock_code=("" if is_index else code),
-                    stock_name=stock_name,
-                    max_searches=5
-                )
-                if _is_current_stock_cancelled():
-                    return None
-
-                # 格式化情报报告
-                if intel_results:
-                    news_context = self.search_service.format_intel_report(intel_results, stock_name)
-                    total_results = sum(
-                        len(r.results) for r in intel_results.values() if r.success
-                    )
-                    news_result_count = total_results
-                    logger.info(f"{log_stock_name}({code}) intelligence search completed: {total_results} total results")
-                    logger.debug(f"{log_stock_name}({code}) intelligence search results:\n{news_context}")
-
-                    # 保存新闻情报到数据库（用于后续复盘与查询）
-                    try:
-                        query_context = self._build_query_context(query_id=query_id)
-                        for dim_name, response in intel_results.items():
-                            if _is_current_stock_cancelled():
-                                return None
-                            if response and response.success and response.results:
-                                self.db.save_news_intel(
-                                    code=code,
-                                    name=stock_name,
-                                    dimension=dim_name,
-                                    query=response.query,
-                                    response=response,
-                                    query_context=query_context
-                                )
-                    except Exception as e:
-                        logger.warning(f"{log_stock_name}({code}) failed to save news intelligence: {e}")
-            else:
-                logger.info(f"{log_stock_name}({code}) search service unavailable, skipping intelligence search")
-
-            # Step 4.5: Social sentiment intelligence (US stocks only)
+            persisted_intelligence_context = None
             social_evidence_context: Optional[str] = None
-            if self.social_sentiment_service is not None and self.social_sentiment_service.is_available and is_us_stock_code(code):
-                try:
-                    if _is_current_stock_cancelled():
-                        return None
-                    social_context = self.social_sentiment_service.get_social_context(code)
-                    if _is_current_stock_cancelled():
-                        return None
-                    if social_context:
-                        logger.info(f"{log_stock_name}({code}) Social sentiment data retrieved")
-                        social_evidence_context = social_context
-                        if news_context:
-                            news_context = news_context + "\n\n" + social_context
-                        else:
-                            news_context = social_context
-                except Exception as e:
-                    logger.warning(f"{log_stock_name}({code}) Social sentiment fetch failed: {e}")
-
-            if persisted_intelligence_context:
-                news_context = (
-                    f"{news_context}\n\n{persisted_intelligence_context}"
-                    if news_context
-                    else persisted_intelligence_context
+            news_result_count: Optional[int] = None
+            if skip_news:
+                logger.info(
+                    "%s(%s) skipping news search for quant-only strategy analysis",
+                    log_stock_name,
+                    code,
                 )
+            else:
+                persisted_intelligence_context = self._load_persisted_intelligence_context(
+                    code=code,
+                    stock_name=stock_name,
+                    market=market or "cn",
+                )
+                self._emit_progress(46, f"{stock_name}：正在检索新闻与舆情")
+                if self.search_service is not None and self.search_service.is_available:
+                    logger.info(f"{log_stock_name}({code}) starting multi-dimensional intelligence search...")
+
+                    # 检索已发起：此后即使一条都没拿到，也是「执行了但零命中」而非
+                    # 「未执行检索」。若停留在 None，搜索源全线失败这一最该提示的场景
+                    # 反而不会提示。
+                    news_result_count = 0
+
+                    # 使用多维度搜索（最多5次搜索）
+                    # 指数目标：查询 subject 仅用注册表中文名称，不把 canonical code /
+                    # 六码机器码带入查询（Story 1.5 V7）。
+                    if _is_current_stock_cancelled():
+                        return None
+                    intel_results = self.search_service.search_comprehensive_intel(
+                        stock_code=("" if is_index else code),
+                        stock_name=stock_name,
+                        max_searches=5
+                    )
+                    if _is_current_stock_cancelled():
+                        return None
+
+                    # 格式化情报报告
+                    if intel_results:
+                        news_context = self.search_service.format_intel_report(intel_results, stock_name)
+                        total_results = sum(
+                            len(r.results) for r in intel_results.values() if r.success
+                        )
+                        news_result_count = total_results
+                        logger.info(f"{log_stock_name}({code}) intelligence search completed: {total_results} total results")
+                        logger.debug(f"{log_stock_name}({code}) intelligence search results:\n{news_context}")
+
+                        # 保存新闻情报到数据库（用于后续复盘与查询）
+                        try:
+                            query_context = self._build_query_context(query_id=query_id)
+                            for dim_name, response in intel_results.items():
+                                if _is_current_stock_cancelled():
+                                    return None
+                                if response and response.success and response.results:
+                                    self.db.save_news_intel(
+                                        code=code,
+                                        name=stock_name,
+                                        dimension=dim_name,
+                                        query=response.query,
+                                        response=response,
+                                        query_context=query_context
+                                    )
+                        except Exception as e:
+                            logger.warning(f"{log_stock_name}({code}) failed to save news intelligence: {e}")
+                else:
+                    logger.info(f"{log_stock_name}({code}) search service unavailable, skipping intelligence search")
+
+                # Step 4.5: Social sentiment intelligence (US stocks only)
+                if self.social_sentiment_service is not None and self.social_sentiment_service.is_available and is_us_stock_code(code):
+                    try:
+                        if _is_current_stock_cancelled():
+                            return None
+                        social_context = self.social_sentiment_service.get_social_context(code)
+                        if _is_current_stock_cancelled():
+                            return None
+                        if social_context:
+                            logger.info(f"{log_stock_name}({code}) Social sentiment data retrieved")
+                            social_evidence_context = social_context
+                            if news_context:
+                                news_context = news_context + "\n\n" + social_context
+                            else:
+                                news_context = social_context
+                    except Exception as e:
+                        logger.warning(f"{log_stock_name}({code}) Social sentiment fetch failed: {e}")
+
+                if persisted_intelligence_context:
+                    news_context = (
+                        f"{news_context}\n\n{persisted_intelligence_context}"
+                        if news_context
+                        else persisted_intelligence_context
+                    )
 
             # Step 5: 获取分析上下文（技术面数据）
             self._emit_progress(58, f"{stock_name}：正在整理分析上下文")
@@ -1955,6 +1974,44 @@ class StockAnalysisPipeline:
         executor.tool_registry = filtered
         return executor
 
+    def _should_skip_news_for_quant_skills(self) -> bool:
+        """Return True when all explicitly selected strategies belong to category 'quant'."""
+        validated = self._resolve_validated_request_skills(include_all=False)
+        if not validated:
+            return False
+        try:
+            from src.agent.factory import get_skill_manager
+
+            skill_manager = get_skill_manager(self.config)
+            for skill_id in validated:
+                skill = skill_manager.get(skill_id)
+                if skill is None:
+                    return False
+                if str(getattr(skill, "category", "") or "").strip().lower() != "quant":
+                    return False
+            return True
+        except Exception as exc:
+            logger.debug("Failed to inspect skill categories for quant news skip: %s", exc)
+            return False
+
+    def _filter_agent_tools_for_quant_skip_news(self, executor: Any) -> Any:
+        """Exclude news search tools when running quant-only strategies."""
+        news_skip_tool_names = {"search_stock_news", "search_comprehensive_intel"}
+        registry = getattr(executor, "tool_registry", None)
+        if registry is None:
+            return executor
+        from src.agent.tools.registry import ToolRegistry as _TR
+
+        filtered = _TR(category_timeout_map=registry.category_timeout_map)
+        for name in registry.list_names():
+            if name in news_skip_tool_names:
+                continue
+            tool_def = registry.get(name)
+            if tool_def is not None:
+                filtered.register(tool_def)
+        executor.tool_registry = filtered
+        return executor
+
     def _can_auto_enable_agent(self) -> bool:
         """Return whether request/config skills may auto-enable Agent mode.
 
@@ -2058,6 +2115,11 @@ class StockAnalysisPipeline:
             if is_index:
                 executor = self._filter_agent_tools_for_index(executor)
 
+            skip_news = self._should_skip_news_for_quant_skills()
+            if skip_news:
+                executor = self._filter_agent_tools_for_quant_skip_news(executor)
+                logger.info("[%s] Agent mode: skipping news search tools for quant-only strategy", code)
+
             # Build initial context to avoid redundant tool calls
             initial_context = {
                 "stock_code": code,
@@ -2066,6 +2128,8 @@ class StockAnalysisPipeline:
                 "report_language": report_language,
                 "fundamental_context": fundamental_context,
             }
+            if skip_news:
+                initial_context["skip_news_search"] = True
             sanitized_portfolio_context = sanitize_portfolio_context_for_llm(portfolio_context)
             if sanitized_portfolio_context is not None:
                 initial_context["portfolio_context"] = sanitized_portfolio_context
@@ -2094,35 +2158,37 @@ class StockAnalysisPipeline:
             # executor (_build_user_message) and orchestrator (ctx.set_data)
             # can consume it through the existing news_context channel
             social_evidence_context: Optional[str] = None
-            if self.social_sentiment_service is not None and self.social_sentiment_service.is_available and is_us_stock_code(code):
-                if _is_current_stock_cancelled():
-                    return None
-                try:
-                    social_context = self.social_sentiment_service.get_social_context(code)
-                    if social_context:
-                        social_evidence_context = social_context
-                        existing = initial_context.get("news_context")
-                        if existing:
-                            initial_context["news_context"] = existing + "\n\n" + social_context
-                        else:
-                            initial_context["news_context"] = social_context
-                        logger.info(f"[{code}] Agent mode: social sentiment data injected into news_context")
-                except Exception as e:
-                    logger.warning(f"[{code}] Agent mode: social sentiment fetch failed: {e}")
+            persisted_intelligence_context = None
+            if not skip_news:
+                if self.social_sentiment_service is not None and self.social_sentiment_service.is_available and is_us_stock_code(code):
+                    if _is_current_stock_cancelled():
+                        return None
+                    try:
+                        social_context = self.social_sentiment_service.get_social_context(code)
+                        if social_context:
+                            social_evidence_context = social_context
+                            existing = initial_context.get("news_context")
+                            if existing:
+                                initial_context["news_context"] = existing + "\n\n" + social_context
+                            else:
+                                initial_context["news_context"] = social_context
+                            logger.info(f"[{code}] Agent mode: social sentiment data injected into news_context")
+                    except Exception as e:
+                        logger.warning(f"[{code}] Agent mode: social sentiment fetch failed: {e}")
 
-            persisted_intelligence_context = self._load_persisted_intelligence_context(
-                code=code,
-                stock_name=stock_name,
-                market=("cn" if is_index else get_market_for_stock(normalize_stock_code(code)) or "cn"),
-            )
-            if persisted_intelligence_context:
-                existing = initial_context.get("news_context")
-                initial_context["news_context"] = (
-                    f"{existing}\n\n{persisted_intelligence_context}"
-                    if existing
-                    else persisted_intelligence_context
+                persisted_intelligence_context = self._load_persisted_intelligence_context(
+                    code=code,
+                    stock_name=stock_name,
+                    market=("cn" if is_index else get_market_for_stock(normalize_stock_code(code)) or "cn"),
                 )
-                logger.info(f"[{code}] Agent mode: local intelligence evidence injected into news_context")
+                if persisted_intelligence_context:
+                    existing = initial_context.get("news_context")
+                    initial_context["news_context"] = (
+                        f"{existing}\n\n{persisted_intelligence_context}"
+                        if existing
+                        else persisted_intelligence_context
+                    )
+                    logger.info(f"[{code}] Agent mode: local intelligence evidence injected into news_context")
 
             # Issue #1066: ensure deep history is in DB before agent tools run
             if analysis_target is None:
@@ -2485,7 +2551,8 @@ class StockAnalysisPipeline:
                 except Exception as e:
                     logger.warning(f"[{code}] Agent mode failed to persist captured news intelligence: {e}")
             elif (
-                self.search_service is not None
+                not skip_news
+                and self.search_service is not None
                 and self.search_service.is_available
             ):
                 try:

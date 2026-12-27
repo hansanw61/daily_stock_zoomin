@@ -674,6 +674,7 @@ class DataFetcherManager:
         "PytdxFetcher": {"cn"},
         "BaostockFetcher": {"cn"},
         "YfinanceFetcher": {"cn", "hk", "us", "jp", "kr", "tw", "au"},
+        "YuantaSparkFetcher": {"tw"},
         "LongbridgeFetcher": {"hk", "us"},
         "FutuFetcher": {"hk", "cn", "us"},
         "FinnhubFetcher": {"us"},
@@ -844,6 +845,27 @@ class DataFetcherManager:
         return result
 
     @classmethod
+    def _is_tw_yfinance_disabled(cls, config: Any = None) -> bool:
+        """Return True when Taiwan stocks must bypass Yahoo Finance (Yuanta Spark mode)."""
+        from .yuanta_spark_fetcher import YuantaSparkFetcher
+
+        if not YuantaSparkFetcher.has_configured_credentials(config):
+            return False
+        if config is None:
+            try:
+                from src.config import get_config
+
+                config = get_config()
+            except Exception:
+                return True
+        return bool(getattr(config, "yt_disable_tw_yfinance", True))
+
+    def _has_yuanta_fetcher(self, fetchers: Optional[List[BaseFetcher]] = None) -> bool:
+        """Return True when this manager has YuantaSparkFetcher registered."""
+        items = self._get_fetchers_snapshot() if fetchers is None else fetchers
+        return any(f.name == "YuantaSparkFetcher" for f in items)
+
+    @classmethod
     def _filter_daily_fetchers_for_market(
         cls,
         fetchers: List[BaseFetcher],
@@ -851,9 +873,17 @@ class DataFetcherManager:
     ) -> List[BaseFetcher]:
         """Skip built-in daily fetchers that are known not to support a market."""
 
+        disable_tw_yf = (
+            market == "tw"
+            and cls._is_tw_yfinance_disabled()
+            and any(f.name == "YuantaSparkFetcher" for f in fetchers)
+        )
         kept: List[BaseFetcher] = []
         skipped: List[str] = []
         for fetcher in fetchers:
+            if disable_tw_yf and fetcher.name == "YfinanceFetcher":
+                skipped.append(fetcher.name)
+                continue
             supported = cls._DAILY_MARKET_FETCHER_SUPPORT.get(fetcher.name)
             if (market == "au" and supported is None) or (supported is not None and market not in supported):
                 skipped.append(fetcher.name)
@@ -1935,6 +1965,7 @@ class DataFetcherManager:
         from .yfinance_fetcher import YfinanceFetcher
         from .longbridge_fetcher import LongbridgeFetcher
         from .futu_fetcher import FutuFetcher
+        from .yuanta_spark_fetcher import YuantaSparkFetcher
         config = get_config()
         # 创建所有数据源实例（优先级在各 Fetcher 的 __init__ 中确定）
         efinance = EfinanceFetcher()
@@ -1990,6 +2021,11 @@ class DataFetcherManager:
             optional_fetchers.append(FutuFetcher())  # 富途（港股，依赖 OpenD）
         else:
             logger.debug("[data source init] skip unconfigured FutuFetcher")
+
+        if YuantaSparkFetcher.has_configured_credentials(config):
+            optional_fetchers.append(YuantaSparkFetcher(config=config))
+        else:
+            logger.debug("[data source init] skip unconfigured YuantaSparkFetcher")
 
         finnhub_api_key = (getattr(config, "finnhub_api_key", None) or "").strip()
         if finnhub_api_key:
@@ -2680,8 +2716,31 @@ class DataFetcherManager:
         is_tw = (not is_us) and (not is_hk) and _is_tw_market(stock_code)
 
         is_au = is_suffix_market_symbol(stock_code, "au")
-        if is_jp or is_kr or is_tw or is_au:
-            market_label = "AU" if is_au else "JP" if is_jp else "KR" if is_kr else "TW"
+        if is_tw:
+            disable_tw_yf = self._is_tw_yfinance_disabled(config)
+            has_yuanta = self._has_yuanta_fetcher()
+            if has_yuanta:
+                quote = self._try_fetcher_quote(stock_code, "YuantaSparkFetcher", **target_kwargs)
+                if quote is not None:
+                    logger.info(f"[realtime quote] TW {stock_code} fetched (source: YuantaSparkFetcher)")
+                    return self._enrich_realtime_quote(
+                        quote,
+                        realtime_cache_ttl=getattr(config, "realtime_cache_ttl", None),
+                    )
+            if not (has_yuanta and disable_tw_yf):
+                quote = self._try_fetcher_quote(stock_code, "YfinanceFetcher", **target_kwargs)
+                if quote is not None:
+                    logger.info(f"[realtime quote] TW {stock_code} fetched (source: YfinanceFetcher)")
+                    return self._enrich_realtime_quote(
+                        quote,
+                        realtime_cache_ttl=getattr(config, "realtime_cache_ttl", None),
+                    )
+            if log_final_failure:
+                logger.info(f"[realtime quote] TW {stock_code} no available data source (yfinance_disabled={has_yuanta and disable_tw_yf})")
+            return None
+
+        if is_jp or is_kr or is_au:
+            market_label = "AU" if is_au else "JP" if is_jp else "KR"
             quote = self._try_fetcher_quote(stock_code, "YfinanceFetcher", **target_kwargs)
             if quote is not None:
                 logger.info(f"[realtime quote] {market_label} {stock_code} fetched (source: YfinanceFetcher)")
@@ -3250,6 +3309,15 @@ class DataFetcherManager:
             logger.debug(f"[chip distribution] disabled, skipping {stock_code}")
             return None
 
+        disable_tw_yf = (
+            market == "tw"
+            and self._is_tw_yfinance_disabled(config)
+            and self._has_yuanta_fetcher()
+        )
+        if disable_tw_yf:
+            logger.info(f"[chip distribution] {stock_code} skipped yfinance in Yuanta Spark mode")
+            return None
+
         circuit_breaker = get_chip_circuit_breaker()
 
         candidate_fetchers = []
@@ -3260,6 +3328,8 @@ class DataFetcherManager:
                 continue
 
             fetcher_name = fetcher.name
+            if disable_tw_yf and fetcher_name == "YfinanceFetcher":
+                continue
             supported_markets = self._CHIP_MARKET_FETCHER_SUPPORT.get(fetcher_name)
             if supported_markets is not None and market not in supported_markets:
                 continue
@@ -3438,9 +3508,16 @@ class DataFetcherManager:
         # 3. 依次尝试各个数据源
         upper_code = stock_code.strip().upper()
         market = "us" if upper_code.endswith(_US_EXCHANGE_SUFFIXES) else _market_tag(upper_code)
+        disable_tw_yf = (
+            market == "tw"
+            and self._is_tw_yfinance_disabled()
+            and self._has_yuanta_fetcher()
+        )
         _US_CAPABLE_FETCHERS = {"YfinanceFetcher", "LongbridgeFetcher", "FutuFetcher", "FinnhubFetcher", "AlphaVantageFetcher"}
         for fetcher in self._get_fetchers_snapshot():
             if not hasattr(fetcher, 'get_stock_name'):
+                continue
+            if disable_tw_yf and fetcher.name == "YfinanceFetcher":
                 continue
             if market == "us":
                 if fetcher.name not in _US_CAPABLE_FETCHERS:
@@ -4347,9 +4424,14 @@ class DataFetcherManager:
                     if age <= cache_ttl:
                         return cache_item.get("context", {})
 
+        skip_tw_yfinance = (
+            market == "tw"
+            and self._is_tw_yfinance_disabled(config)
+            and self._has_yuanta_fetcher()
+        )
         result_ctx: Dict[str, Any] = {
             "market": market,
-            "provider": "yfinance",
+            "provider": "yuanta_spark" if skip_tw_yfinance else "yfinance",
             "as_of": datetime.now(timezone.utc).isoformat(),
             "data_quality": "unavailable",
             "missing_fields": [],
@@ -4406,8 +4488,13 @@ class DataFetcherManager:
 
         # Fundamental bundle via Futu (HK only, when OpenD is configured), then
         # fall back to yfinance for the same payload shape.
+        # In Yuanta Spark mode for Taiwan, skip yfinance bundle while preserving
+        # the free official TWSE/TPEx institutional feed below.
         bundle_timeout = min(fetch_timeout, max(stage_timeout - (time.time() - start_ts), 0.0))
-        if bundle_timeout <= 0:
+        if skip_tw_yfinance:
+            bundle_payload, bundle_err, bundle_ms = {}, None, 0
+            bundle_provider = "fundamental_bundle_skipped"
+        elif bundle_timeout <= 0:
             bundle_payload, bundle_err, bundle_ms = {}, "fundamental stage timeout", 0
             bundle_provider = "fundamental_bundle_yfinance"
         else:

@@ -44,6 +44,7 @@ from .tushare_fetcher import TushareFetcher
 from .pytdx_fetcher import PytdxFetcher
 from .baostock_fetcher import BaostockFetcher
 from .yfinance_fetcher import YfinanceFetcher
+from .yuanta_spark_fetcher import YuantaSparkFetcher
 from .longbridge_fetcher import LongbridgeFetcher
 from .finnhub_fetcher import FinnhubFetcher
 from .alphavantage_fetcher import AlphaVantageFetcher
@@ -59,6 +60,7 @@ __all__ = [
     'PytdxFetcher',
     'BaostockFetcher',
     'YfinanceFetcher',
+    'YuantaSparkFetcher',
     'LongbridgeFetcher',
     'FinnhubFetcher',
     'AlphaVantageFetcher',
