@@ -3,6 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="台股策略" />
+  <meta name="theme-color" content="#0b1120" />
   <title>台股策略分析工作台</title>
   <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
   <style>
@@ -40,112 +45,100 @@
       background: rgba(11, 17, 32, 0.94);
       backdrop-filter: blur(8px);
       border-bottom: 1px solid var(--border);
-      padding: 10px max(20px, env(safe-area-inset-right)) 10px max(20px, env(safe-area-inset-left));
+      padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+      transition: transform 0.22s ease;
+    }
+    @media (max-width: 1023px) {
+      header.header-hidden { transform: translateY(-100%); }
     }
     .topbar {
       display: flex;
-      flex-direction: column;
-      gap: 10px;
+      flex-wrap: nowrap;
+      align-items: center;
+      gap: 6px;
       max-width: 1680px;
       margin: 0 auto;
     }
-    .topbar-main {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .symbol-group {
+    .btn-brand {
+      background: rgba(56, 189, 248, 0.12);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #f8fafc;
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      font-size: 14px;
+      font-weight: 700;
+      flex-shrink: 0;
+      padding: 6px 10px;
     }
-    .action-group {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      margin-left: auto;
+    .btn-brand:hover:not(:disabled) {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: var(--accent);
     }
-    .topbar-options {
-      display: none;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
-      padding-top: 10px;
-      border-top: 1px solid var(--border);
-    }
-    .topbar-options.open {
-      display: flex;
-    }
-    #options-toggle-btn[aria-expanded="true"] {
+    .btn-brand[aria-expanded="true"] {
+      background: var(--accent-bg);
       border-color: var(--accent);
       color: var(--accent);
-      background: var(--accent-bg);
     }
-    .brand {
-      font-size: 17px;
+    .sel-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 20px;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.24);
+      color: var(--accent);
+      font-size: 11px;
       font-weight: 700;
-      margin-right: 4px;
-      white-space: nowrap;
-      color: #f8fafc;
+      font-variant-numeric: tabular-nums;
     }
-    .brand span { color: var(--accent); }
-    @media (max-width: 680px) {
-      .brand span { display: none; }
-      #code-input { width: 120px; }
-    }
-    @media (min-width: 1200px) {
-      .topbar {
-        flex-direction: row;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: space-between;
-      }
-      .topbar-main {
-        flex: 0 1 auto;
-      }
-      .action-group {
-        margin-left: 0;
-      }
-      .topbar-options {
-        display: flex !important;
-        border-top: none;
-        padding-top: 0;
-      }
-      #options-toggle-btn {
-        display: none;
-      }
-    }
+    #analyze-btn { margin-left: auto; flex-shrink: 0; }
+    #ai-btn { flex-shrink: 0; }
     input[type="text"], select {
       background: var(--panel);
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 8px;
-      padding: 8px 11px;
-      font-size: 14px;
+      padding: 6px 8px;
+      font-size: 13px;
       font-family: inherit;
     }
     input[type="text"]:focus, select:focus { outline: none; border-color: var(--accent); }
-    #code-input { width: 150px; text-transform: uppercase; font-weight: 600; }
+    #code-input {
+      flex: 1 1 110px;
+      min-width: 76px;
+      max-width: 240px;
+      font-weight: 600;
+    }
     .chk-group {
       display: flex;
       flex-wrap: wrap;
-      gap: 10px;
+      gap: 8px;
       align-items: center;
       font-size: 12px;
       color: var(--muted);
     }
-    .chk-group label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+    .chk-group label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
     .btn {
       border: 1px solid var(--border);
       border-radius: 8px;
       background: var(--panel-2);
       color: var(--text);
-      padding: 8px 14px;
+      padding: 6px 12px;
       font-size: 13px;
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
+    }
+    .topbar .btn:not(.btn-icon) { padding: 6px 10px; }
+    @media (max-width: 420px) {
+      .topbar { gap: 4px; }
+      .btn-brand { font-size: 12px; padding: 6px 7px; gap: 4px; }
+      .topbar .btn:not(.btn-icon) { padding: 6px 8px; font-size: 12px; }
+      #code-input { min-width: 68px; }
+      .sel-pill { display: none; }
     }
     .btn:hover:not(:disabled) { border-color: var(--accent); }
     .btn:disabled { opacity: 0.55; cursor: not-allowed; }
@@ -179,15 +172,47 @@
     }
     .layout {
       display: grid;
-      grid-template-columns: 310px minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1fr);
       gap: 16px;
       align-items: start;
       max-width: 1680px;
       margin: 0 auto;
-      padding: 16px max(20px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+      padding: 16px max(16px, env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
     }
-    .sidebar { min-width: 0; }
-    .drawer-header { display: none; }
+    .sidebar {
+      display: block;
+      position: fixed;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      z-index: 40;
+      width: min(380px, 90vw);
+      max-height: 100dvh;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      background: var(--bg);
+      border-right: 1px solid var(--border);
+      padding: 14px 14px calc(24px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+      box-shadow: 12px 0 32px rgba(0, 0, 0, 0.55);
+      transform: translateX(-105%);
+      visibility: hidden;
+      transition: transform 0.22s ease, visibility 0.22s ease;
+    }
+    .layout.drawer-open .sidebar {
+      transform: translateX(0);
+      visibility: visible;
+    }
+    .drawer-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      font-size: 15px;
+      font-weight: 700;
+      color: #f8fafc;
+    }
     .sidebar-backdrop {
       position: fixed;
       inset: 0;
@@ -202,67 +227,111 @@
       opacity: 1;
       pointer-events: auto;
     }
-    @media (min-width: 1024px) and (max-width: 1279px) {
-      .layout {
-        grid-template-columns: 272px minmax(0, 1fr);
-      }
+    body.drawer-lock,
+    body.modal-lock {
+      overflow: hidden;
     }
-    @media (min-width: 1024px) {
-      .sidebar {
-        position: sticky;
-        top: calc(var(--header-offset, 64px) + 16px);
-        max-height: calc(100dvh - var(--header-offset, 64px) - 32px);
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        padding-right: 4px;
-      }
-      .layout.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
-      .layout.sidebar-collapsed .sidebar { display: none; }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(2, 6, 23, 0.68);
+      backdrop-filter: blur(3px);
     }
-    @media (max-width: 1023px) {
-      .layout,
-      .layout.sidebar-collapsed {
-        grid-template-columns: minmax(0, 1fr);
-      }
-      .sidebar,
-      .layout.sidebar-collapsed .sidebar {
-        display: block;
-        position: fixed;
-        top: 0;
-        left: 0;
-        bottom: 0;
-        z-index: 40;
-        width: min(340px, 86vw);
-        max-height: 100dvh;
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        background: var(--bg);
-        border-right: 1px solid var(--border);
-        padding: 14px 14px calc(24px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
-        box-shadow: 12px 0 32px rgba(0, 0, 0, 0.55);
-        transform: translateX(-105%);
-        visibility: hidden;
-        transition: transform 0.22s ease, visibility 0.22s ease;
-      }
-      .layout.drawer-open .sidebar {
-        transform: translateX(0);
-        visibility: visible;
-      }
-      .drawer-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 12px;
-        padding-bottom: 10px;
-        border-bottom: 1px solid var(--border);
-        font-size: 15px;
-        font-weight: 700;
-        color: #f8fafc;
-      }
-      body.drawer-lock {
-        overflow: hidden;
-      }
+    .modal-backdrop.open {
+      display: flex;
     }
+    .modal-dialog {
+      width: min(460px, 100%);
+      max-height: min(86dvh, 720px);
+      overflow-y: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .modal-header h3 {
+      margin: 0;
+      font-size: 16px;
+      color: #f8fafc;
+    }
+    .modal-field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .modal-field label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .modal-field select {
+      width: 100%;
+    }
+    .modal-chk-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin: 12px 0 16px;
+    }
+    .modal-chk-list label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--text);
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--panel-2);
+      cursor: pointer;
+    }
+    .modal-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .suggest-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .suggest-item {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--panel-2);
+      color: var(--text);
+      font-size: 14px;
+      cursor: pointer;
+      text-align: left;
+    }
+    .suggest-item:hover {
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.1);
+    }
+    .suggest-item strong { color: #f8fafc; margin-right: 6px; }
     .card {
       background: var(--panel);
       border: 1px solid var(--border);
@@ -439,6 +508,47 @@
       gap: 8px;
       margin-bottom: 8px;
     }
+    .chart-controls-right {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .chart-fs-exit { display: none; }
+    #chart-card.chart-fullscreen {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      width: 100vw;
+      height: 100dvh;
+      margin: 0;
+      border: none;
+      border-radius: 0;
+      padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+    }
+    #chart-card.chart-fullscreen .chart-controls { display: none; }
+    #chart-card.chart-fullscreen #kline-chart {
+      width: 100%;
+      height: 100%;
+      flex: 1 1 auto;
+      min-height: 0;
+    }
+    #chart-card.chart-fullscreen .chart-fs-exit {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      position: fixed;
+      top: max(12px, env(safe-area-inset-top));
+      right: max(12px, env(safe-area-inset-right));
+      z-index: 61;
+      background: rgba(15, 23, 42, 0.82);
+      border-color: rgba(148, 163, 184, 0.5);
+      backdrop-filter: blur(6px);
+    }
+    body.chart-fs-lock { overflow: hidden; }
     .strat-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
@@ -514,9 +624,9 @@
       z-index: 1;
     }
     @media (pointer: coarse) {
-      .btn { min-height: 42px; padding: 9px 14px; font-size: 14px; }
-      input[type="text"], select { min-height: 42px; font-size: 16px; }
-      .btn-icon { width: 42px; height: 42px; }
+      .btn { min-height: 40px; padding: 7px 10px; font-size: 13px; }
+      input[type="text"], select { min-height: 40px; font-size: 16px; }
+      .btn-icon { width: 40px; height: 40px; }
       .tab {
         min-height: 38px;
         padding: 7px 14px;
@@ -524,11 +634,13 @@
         display: inline-flex;
         align-items: center;
       }
-      .chk-group label { min-height: 38px; padding: 4px 2px; gap: 6px; font-size: 13px; }
+      .chk-group label { min-height: 38px; padding: 2px 1px; gap: 4px; font-size: 12px; }
       .chk-group input[type="checkbox"],
-      .strategy-item input[type="checkbox"] { width: 18px; height: 18px; }
+      .strategy-item input[type="checkbox"],
+      .modal-chk-list input[type="checkbox"] { width: 18px; height: 18px; }
       .strategy-item { padding: 11px 12px; gap: 10px; }
       .watch-row { min-height: 46px; padding: 8px 12px; }
+      .suggest-item { min-height: 48px; }
       .del-btn, .btn-ghost { min-height: 36px; padding: 6px 10px; font-size: 13px; }
     }
     .ai-box {
@@ -548,62 +660,106 @@
 <body>
   <header>
     <div class="topbar">
-      <div class="topbar-main">
-        <button
-          id="sidebar-toggle-btn"
-          type="button"
-          class="btn btn-icon"
-          aria-controls="sidebar-panel"
-          aria-expanded="true"
-          title="收合左側導覽列"
-          aria-label="收合左側導覽列"
-        >
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.4" />
-            <line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" stroke-width="1.4" />
-          </svg>
-        </button>
-        <div class="brand">台股策略 <span>Studio</span></div>
-        <div class="symbol-group">
-          <input id="code-input" type="text" placeholder="2317.TW" value="2317.TW" />
-          <select id="market-select" title="市場後綴（輸入純數字代碼時套用）">
-            <option value="TW">.TW 上市</option>
-            <option value="TWO">.TWO 上櫃</option>
-          </select>
-        </div>
-        <div class="action-group">
-          <button id="analyze-btn" class="btn btn-primary">開始分析</button>
-          <button id="ai-btn" class="btn btn-ai" disabled>AI 策略解讀</button>
-          <button id="options-toggle-btn" type="button" class="btn" aria-controls="topbar-options" aria-expanded="false">參數設定 ▾</button>
-        </div>
-      </div>
-      <div id="topbar-options" class="topbar-options">
-        <select id="provider-select" title="行情資料來源（預設由 settings.yaml 載入）">
-          <option value="yfinance">Yahoo Finance</option>
-          <option value="yuanta">元大 Spark API</option>
-        </select>
-        <select id="days-select" title="日 K 區間">
-          <option value="60">60 日</option>
-          <option value="120" selected>120 日</option>
-          <option value="240">240 日</option>
-        </select>
-        <div class="chk-group">
-          <label><input id="chk-inst" type="checkbox" checked />三大法人</label>
-          <label><input id="chk-force" type="checkbox" />強制重抓</label>
-          <label><input id="chk-cache-only" type="checkbox" />僅讀快取</label>
-          <label><input id="chk-auto-env" type="checkbox" checked />分析後加入 .env</label>
-        </div>
-      </div>
+      <button
+        id="strategy-picker-btn"
+        type="button"
+        class="btn btn-brand"
+        aria-controls="sidebar-panel"
+        aria-expanded="false"
+        title="選擇策略分類與分析方法"
+      >
+        <span>台股策略分析</span>
+        <span class="sel-pill" id="top-sel-count">5</span>
+      </button>
+      <input
+        id="code-input"
+        type="text"
+        placeholder="中鋼 / 2002"
+        value="2317.TW"
+        enterkeyhint="search"
+        autocomplete="off"
+      />
+      <button id="analyze-btn" type="button" class="btn btn-primary" title="開始分析">分析</button>
+      <button id="ai-btn" type="button" class="btn btn-ai" title="AI 策略解讀" disabled>AI解讀</button>
+      <button
+        id="settings-btn"
+        type="button"
+        class="btn btn-icon"
+        aria-controls="settings-modal"
+        aria-expanded="false"
+        title="設定"
+        aria-label="設定"
+      >
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+      </button>
     </div>
   </header>
 
   <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
 
+  <div id="settings-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="settings-modal-title">分析與資料設定</h3>
+        <button id="settings-close-btn" type="button" class="btn btn-ghost" aria-label="關閉設定">✕ 關閉</button>
+      </div>
+      <div class="modal-field">
+        <label for="market-select">市場判定</label>
+        <select id="market-select" title="市場後綴判定規則">
+          <option value="AUTO" selected>自動偵測（上市／上櫃）</option>
+          <option value="TW">上市 (.TW)</option>
+          <option value="TWO">上櫃 (.TWO)</option>
+        </select>
+      </div>
+      <div class="modal-field">
+        <label for="provider-select">行情資料來源</label>
+        <select id="provider-select" title="行情資料來源（預設由 settings.yaml 載入）">
+          <option value="yfinance">Yahoo Finance</option>
+          <option value="yuanta">元大 Spark API</option>
+        </select>
+      </div>
+      <div class="modal-field">
+        <label for="days-select">日 K 區間</label>
+        <select id="days-select" title="日 K 區間">
+          <option value="60">60 日</option>
+          <option value="120" selected>120 日</option>
+          <option value="240">240 日</option>
+        </select>
+      </div>
+      <div class="modal-chk-list">
+        <label><input id="chk-inst" type="checkbox" checked />納入三大法人買賣超</label>
+        <label><input id="chk-force" type="checkbox" />強制重新抓取最新行情</label>
+        <label><input id="chk-cache-only" type="checkbox" />僅讀取本地快取</label>
+        <label><input id="chk-auto-env" type="checkbox" checked />分析成功後自動加入 .env 自選清單</label>
+      </div>
+      <div class="modal-footer">
+        <button id="settings-done-btn" type="button" class="btn btn-primary">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="suggest-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="suggest-modal-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="suggest-modal-title">請選擇股票標的</h3>
+        <button id="suggest-close-btn" type="button" class="btn btn-ghost" aria-label="關閉建議視窗">✕ 關閉</button>
+      </div>
+      <p id="suggest-message" class="muted" style="margin:0 0 8px;"></p>
+      <div id="suggest-list" class="suggest-list"></div>
+      <div class="modal-footer">
+        <button id="suggest-cancel-btn" type="button" class="btn">返回修改</button>
+      </div>
+    </div>
+  </div>
+
   <main id="main-layout" class="layout">
     <aside id="sidebar-panel" class="sidebar">
       <div class="drawer-header">
-        <span>策略與自選導覽</span>
-        <button id="drawer-close-btn" type="button" class="btn btn-ghost" aria-label="關閉左側導覽列">✕ 關閉</button>
+        <span>選擇策略分類與分析方法</span>
+        <button id="drawer-close-btn" type="button" class="btn btn-ghost" aria-label="關閉策略選單">✕ 關閉</button>
       </div>
       <div class="card">
         <h2>
@@ -644,8 +800,8 @@
       <div id="status-banner" class="banner"></div>
 
       <div id="empty-state" class="card empty-state">
-        輸入台股代碼（例如 <strong>2317.TW</strong>、<strong>2330.TW</strong> 或 <strong>6505.TWO</strong>）並選擇策略後點擊「<strong>開始分析</strong>」。<br />
-        預設使用 <code>settings.yaml</code> 設定之行情來源（Yahoo Finance），並與主系統共用 <code>stock_daily</code> SQLite 快取避免重複抓取。
+        輸入台股股名或代碼（例如 <strong>中鋼</strong>、<strong>2002</strong>、<strong>5347</strong> 或 <strong>2330.TW</strong>），自動辨識上市／上櫃後點擊「<strong>分析</strong>」。<br />
+        點擊左上角「<strong>台股策略分析</strong>」可挑選分類與策略；點擊右上角齒輪可開啟設定。
       </div>
 
       <div id="result-area" style="display:none;">
@@ -671,7 +827,7 @@
           <div class="metrics-strip" id="metrics-strip"></div>
         </div>
 
-        <div class="card">
+        <div class="card" id="chart-card">
           <div class="chart-controls">
             <div class="chk-group" id="overlay-toggles">
               <strong style="color:var(--text);font-size:13px;">疊加：</strong>
@@ -680,14 +836,18 @@
               <label><input type="checkbox" data-ov="donchian" />唐奇安 20/10</label>
               <label><input type="checkbox" data-ov="vwap" />VWAP20</label>
             </div>
-            <div class="tabs" id="subchart-tabs" style="margin:0;">
-              <button class="tab active" data-sub="rsi">RSI</button>
-              <button class="tab" data-sub="kdj">KDJ</button>
-              <button class="tab" data-sub="macd">MACD</button>
-              <button class="tab" data-sub="adx">ADX</button>
-              <button class="tab" data-sub="inst">三大法人</button>
+            <div class="chart-controls-right">
+              <div class="tabs" id="subchart-tabs" style="margin:0;">
+                <button class="tab active" data-sub="rsi">RSI</button>
+                <button class="tab" data-sub="kdj">KDJ</button>
+                <button class="tab" data-sub="macd">MACD</button>
+                <button class="tab" data-sub="adx">ADX</button>
+                <button class="tab" data-sub="inst">三大法人</button>
+              </div>
+              <button id="chart-fullscreen-btn" type="button" class="btn btn-ghost" title="全螢幕檢視 K 線圖">全螢幕</button>
             </div>
           </div>
+          <button id="chart-fullscreen-exit-btn" type="button" class="btn chart-fs-exit" aria-label="退出全螢幕">退出全螢幕</button>
           <div id="kline-chart"></div>
         </div>
 
@@ -725,8 +885,6 @@
   </main>
 
   <script>
-    const SIDEBAR_STORAGE_KEY = "tw_strategy_sidebar_collapsed";
-
     const state = {
       strategies: [],
       selectedIds: new Set(["bollinger_squeeze", "rsi_mean_reversion", "turtle_donchian", "momentum_quality", "vcp_breakout"]),
@@ -737,9 +895,10 @@
       chart: null,
       chartResizeObserver: null,
       headerResizeObserver: null,
-      sidebarCollapsed: false,
       drawerOpen: false,
-      optionsOpen: false,
+      settingsOpen: false,
+      suggestOpen: false,
+      chartFullscreen: false,
     };
 
     const drawerMedia = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 1023px)") : null;
@@ -813,7 +972,10 @@
         if (state.activeCat === "pattern_reversal") return s.category === "pattern" || s.category === "reversal";
         return s.category === state.activeCat;
       });
-      $("sel-count").textContent = String(state.selectedIds.size);
+      const countText = String(state.selectedIds.size);
+      $("sel-count").textContent = countText;
+      const topCountEl = $("top-sel-count");
+      if (topCountEl) topCountEl.textContent = countText;
       list.innerHTML = filtered.map((s) => {
         const checked = state.selectedIds.has(s.id);
         return `
@@ -860,7 +1022,7 @@
         ul.querySelectorAll("button[data-wcode]").forEach((btn) => {
           btn.addEventListener("click", () => {
             $("code-input").value = btn.getAttribute("data-wcode");
-            if (isDrawerMode() && state.drawerOpen) {
+            if (state.drawerOpen) {
               state.drawerOpen = false;
               syncSidebarUI();
             }
@@ -882,14 +1044,76 @@
       }
     }
 
-    async function runAnalyze() {
-      const code = $("code-input").value.trim();
-      if (!code) return showBanner("err", "請輸入台股代碼（例如 2317.TW）");
+    function extractErrorMessage(data, fallback) {
+      if (data && data.detail) {
+        if (typeof data.detail === "string") return data.detail;
+        if (typeof data.detail === "object" && data.detail.message) return String(data.detail.message);
+      }
+      return fallback;
+    }
+
+    function openSuggestModal(message, suggestions) {
+      state.suggestOpen = true;
+      const modalEl = $("suggest-modal");
+      const msgEl = $("suggest-message");
+      const listEl = $("suggest-list");
+      if (msgEl) msgEl.textContent = message || "找不到符合的股票，請從以下建議選擇：";
+      const items = Array.isArray(suggestions) ? suggestions : [];
+      if (listEl) {
+        if (!items.length) {
+          listEl.innerHTML = '<div class="muted">目前無建議標的，請重新輸入台股代碼或中文股名。</div>';
+        } else {
+          listEl.innerHTML = items.map((it) => {
+            const badgeCls = it.market === "tpex" ? "warn" : "accent";
+            return `
+              <button type="button" class="suggest-item" data-scode="${esc(it.code)}">
+                <span><strong>${esc(it.name || it.code)}</strong><span class="muted">${esc(it.code)}</span></span>
+                <span class="badge ${badgeCls}" style="margin:0;">${esc(it.market_label || (it.market === "tpex" ? "上櫃" : "上市"))}</span>
+              </button>
+            `;
+          }).join("");
+          listEl.querySelectorAll("button[data-scode]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const scode = btn.getAttribute("data-scode");
+              $("code-input").value = scode;
+              closeSuggestModal();
+              runAnalyze(scode);
+            });
+          });
+        }
+      }
+      if (modalEl) modalEl.classList.add("open");
+      syncBodyModalLock();
+    }
+
+    function closeSuggestModal() {
+      state.suggestOpen = false;
+      const modalEl = $("suggest-modal");
+      if (modalEl) modalEl.classList.remove("open");
+      syncBodyModalLock();
+    }
+
+    function syncBodyModalLock() {
+      document.body.classList.toggle("modal-lock", state.settingsOpen || state.suggestOpen);
+    }
+
+    function setSettingsOpen(open) {
+      state.settingsOpen = Boolean(open);
+      const modalEl = $("settings-modal");
+      const btnEl = $("settings-btn");
+      if (modalEl) modalEl.classList.toggle("open", state.settingsOpen);
+      if (btnEl) btnEl.setAttribute("aria-expanded", String(state.settingsOpen));
+      syncBodyModalLock();
+    }
+
+    async function runAnalyze(codeOverride) {
+      const code = String(typeof codeOverride === "string" ? codeOverride : $("code-input").value).trim();
+      if (!code) return showBanner("err", "請輸入台股股名或代碼（例如 中鋼、2002 或 5347）");
       const strategies = Array.from(state.selectedIds);
-      if (!strategies.length) return showBanner("err", "請至少勾選 1 支策略");
+      if (!strategies.length) return showBanner("err", "請先點擊「台股策略分析」勾選至少 1 支策略");
 
       $("analyze-btn").disabled = true;
-      $("analyze-btn").textContent = "分析中...";
+      $("analyze-btn").textContent = "分析中";
       $("ai-card").style.display = "none";
       hideBanner();
 
@@ -911,9 +1135,20 @@
         });
         const data = await resp.json();
         if (!resp.ok) {
-          throw new Error(data.detail || "分析請求失敗");
+          if (
+            resp.status === 404 &&
+            data &&
+            data.detail &&
+            typeof data.detail === "object" &&
+            Array.isArray(data.detail.suggestions)
+          ) {
+            openSuggestModal(data.detail.message, data.detail.suggestions);
+            return;
+          }
+          throw new Error(extractErrorMessage(data, "分析請求失敗"));
         }
         state.lastData = data;
+        $("code-input").value = data.code;
         $("empty-state").style.display = "none";
         $("result-area").style.display = "block";
         $("ai-btn").disabled = false;
@@ -928,14 +1163,14 @@
         showBanner("err", err.message);
       } finally {
         $("analyze-btn").disabled = false;
-        $("analyze-btn").textContent = "開始分析";
+        $("analyze-btn").textContent = "分析";
       }
     }
 
     async function runAI() {
       if (!state.lastData) return;
       $("ai-btn").disabled = true;
-      $("ai-btn").textContent = "AI 解讀中...";
+      $("ai-btn").textContent = "解讀中";
       $("ai-card").style.display = "block";
       $("ai-content").innerHTML = '<div class="muted">正在依據快取 K 線與策略規則產生繁體中文解讀（已略過新聞搜尋）...</div>';
       try {
@@ -952,7 +1187,20 @@
           }),
         });
         const data = await resp.json();
-        if (!resp.ok) throw new Error(data.detail || "AI 解讀失敗");
+        if (!resp.ok) {
+          if (
+            resp.status === 404 &&
+            data &&
+            data.detail &&
+            typeof data.detail === "object" &&
+            Array.isArray(data.detail.suggestions)
+          ) {
+            $("ai-card").style.display = "none";
+            openSuggestModal(data.detail.message, data.detail.suggestions);
+            return;
+          }
+          throw new Error(extractErrorMessage(data, "AI 解讀失敗"));
+        }
         $("ai-model-badge").textContent = data.model_used || "LLM";
         const commentsHtml = (data.strategy_comments || []).map((c) =>
           `<li><span><strong>${esc(c.name || c.id)}</strong>（${esc(c.verdict || "")}）：${esc(c.comment || "")}</span></li>`
@@ -978,7 +1226,7 @@
         $("ai-content").innerHTML = `<div style="color:#fca5a5;">AI 解讀無法執行：${esc(err.message)}</div>`;
       } finally {
         $("ai-btn").disabled = false;
-        $("ai-btn").textContent = "AI 策略解讀";
+        $("ai-btn").textContent = "AI解讀";
       }
     }
 
@@ -1214,7 +1462,7 @@
       }, true);
     }
 
-    $("analyze-btn").addEventListener("click", runAnalyze);
+    $("analyze-btn").addEventListener("click", () => runAnalyze());
     $("ai-btn").addEventListener("click", runAI);
     $("code-input").addEventListener("keydown", (e) => { if (e.key === "Enter") runAnalyze(); });
     $("provider-select").addEventListener("change", loadWatchlist);
@@ -1255,39 +1503,19 @@
       document.documentElement.style.setProperty("--header-offset", headerEl.offsetHeight + "px");
     }
 
-    function setOptionsOpen(open) {
-      state.optionsOpen = Boolean(open);
-      const optEl = $("topbar-options");
-      const btnEl = $("options-toggle-btn");
-      if (optEl) optEl.classList.toggle("open", state.optionsOpen);
-      if (btnEl) {
-        btnEl.setAttribute("aria-expanded", String(state.optionsOpen));
-        btnEl.textContent = state.optionsOpen ? "參數設定 ▴" : "參數設定 ▾";
-      }
-      requestAnimationFrame(syncHeaderOffset);
-    }
-
     function syncSidebarUI() {
-      const drawer = isDrawerMode();
       const layoutEl = $("main-layout");
-      const toggleBtn = $("sidebar-toggle-btn");
+      const pickerBtn = $("strategy-picker-btn");
       const backdropEl = $("sidebar-backdrop");
       if (layoutEl) {
-        layoutEl.classList.toggle("sidebar-collapsed", !drawer && state.sidebarCollapsed);
-        layoutEl.classList.toggle("drawer-open", drawer && state.drawerOpen);
+        layoutEl.classList.toggle("drawer-open", state.drawerOpen);
       }
       if (backdropEl) {
-        backdropEl.classList.toggle("show", drawer && state.drawerOpen);
+        backdropEl.classList.toggle("show", state.drawerOpen);
       }
-      document.body.classList.toggle("drawer-lock", drawer && state.drawerOpen);
-      if (toggleBtn) {
-        const expanded = drawer ? state.drawerOpen : !state.sidebarCollapsed;
-        const label = drawer
-          ? (expanded ? "關閉左側導覽列" : "開啟左側導覽列")
-          : (expanded ? "收合左側導覽列" : "展開左側導覽列");
-        toggleBtn.setAttribute("aria-expanded", String(expanded));
-        toggleBtn.setAttribute("title", label);
-        toggleBtn.setAttribute("aria-label", label);
+      document.body.classList.toggle("drawer-lock", state.drawerOpen);
+      if (pickerBtn) {
+        pickerBtn.setAttribute("aria-expanded", String(state.drawerOpen));
       }
       requestAnimationFrame(() => {
         if (state.chart) state.chart.resize();
@@ -1295,11 +1523,6 @@
     }
 
     function initLayoutControls() {
-      let saved = null;
-      try {
-        saved = localStorage.getItem(SIDEBAR_STORAGE_KEY);
-      } catch (_) {}
-      state.sidebarCollapsed = saved === "1";
       state.drawerOpen = false;
       syncSidebarUI();
       syncHeaderOffset();
@@ -1310,23 +1533,35 @@
         state.headerResizeObserver.observe(headerEl);
       }
 
-      const optBtn = $("options-toggle-btn");
-      if (optBtn) {
-        optBtn.addEventListener("click", () => setOptionsOpen(!state.optionsOpen));
+      const pickerBtn = $("strategy-picker-btn");
+      if (pickerBtn) {
+        pickerBtn.addEventListener("click", () => {
+          state.drawerOpen = !state.drawerOpen;
+          syncSidebarUI();
+        });
       }
 
-      const toggleBtn = $("sidebar-toggle-btn");
-      if (toggleBtn) {
-        toggleBtn.addEventListener("click", () => {
-          if (isDrawerMode()) {
-            state.drawerOpen = !state.drawerOpen;
-          } else {
-            state.sidebarCollapsed = !state.sidebarCollapsed;
-            try {
-              localStorage.setItem(SIDEBAR_STORAGE_KEY, state.sidebarCollapsed ? "1" : "0");
-            } catch (_) {}
-          }
-          syncSidebarUI();
+      const settingsBtn = $("settings-btn");
+      if (settingsBtn) settingsBtn.addEventListener("click", () => setSettingsOpen(!state.settingsOpen));
+      const settingsCloseBtn = $("settings-close-btn");
+      if (settingsCloseBtn) settingsCloseBtn.addEventListener("click", () => setSettingsOpen(false));
+      const settingsDoneBtn = $("settings-done-btn");
+      if (settingsDoneBtn) settingsDoneBtn.addEventListener("click", () => setSettingsOpen(false));
+      const settingsModal = $("settings-modal");
+      if (settingsModal) {
+        settingsModal.addEventListener("click", (e) => {
+          if (e.target === settingsModal) setSettingsOpen(false);
+        });
+      }
+
+      const suggestCloseBtn = $("suggest-close-btn");
+      if (suggestCloseBtn) suggestCloseBtn.addEventListener("click", closeSuggestModal);
+      const suggestCancelBtn = $("suggest-cancel-btn");
+      if (suggestCancelBtn) suggestCancelBtn.addEventListener("click", closeSuggestModal);
+      const suggestModal = $("suggest-modal");
+      if (suggestModal) {
+        suggestModal.addEventListener("click", (e) => {
+          if (e.target === suggestModal) closeSuggestModal();
         });
       }
 
@@ -1339,13 +1574,96 @@
       if (backdropEl) backdropEl.addEventListener("click", closeDrawer);
       const closeBtn = $("drawer-close-btn");
       if (closeBtn) closeBtn.addEventListener("click", closeDrawer);
+
+      const resizeChartSoon = () => {
+        requestAnimationFrame(() => {
+          if (state.chart) state.chart.resize();
+        });
+        setTimeout(() => {
+          if (state.chart) state.chart.resize();
+        }, 120);
+      };
+
+      const setChartFullscreen = (enabled, { fromNative = false } = {}) => {
+        const cardEl = $("chart-card");
+        if (!cardEl) return;
+        state.chartFullscreen = Boolean(enabled);
+        cardEl.classList.toggle("chart-fullscreen", state.chartFullscreen);
+        document.body.classList.toggle("chart-fs-lock", state.chartFullscreen);
+        if (state.chartFullscreen && headerEl) headerEl.classList.remove("header-hidden");
+
+        if (!fromNative) {
+          if (state.chartFullscreen) {
+            const reqFs = cardEl.requestFullscreen || cardEl.webkitRequestFullscreen;
+            if (typeof reqFs === "function") {
+              try {
+                const res = reqFs.call(cardEl);
+                if (res && typeof res.catch === "function") res.catch(() => {});
+              } catch (_) {}
+            }
+          } else {
+            const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+            const exitFs = document.exitFullscreen || document.webkitExitFullscreen;
+            if (fsEl && typeof exitFs === "function") {
+              try {
+                const res = exitFs.call(document);
+                if (res && typeof res.catch === "function") res.catch(() => {});
+              } catch (_) {}
+            }
+          }
+        }
+        resizeChartSoon();
+      };
+
+      const fsEnterBtn = $("chart-fullscreen-btn");
+      if (fsEnterBtn) fsEnterBtn.addEventListener("click", () => setChartFullscreen(true));
+      const fsExitBtn = $("chart-fullscreen-exit-btn");
+      if (fsExitBtn) fsExitBtn.addEventListener("click", () => setChartFullscreen(false));
+
+      const onNativeFsChange = () => {
+        const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+        if (!fsEl && state.chartFullscreen) {
+          setChartFullscreen(false, { fromNative: true });
+        }
+      };
+      document.addEventListener("fullscreenchange", onNativeFsChange);
+      document.addEventListener("webkitfullscreenchange", onNativeFsChange);
+
       document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") closeDrawer();
+        if (e.key !== "Escape") return;
+        if (state.chartFullscreen) {
+          setChartFullscreen(false);
+        } else if (state.settingsOpen) {
+          setSettingsOpen(false);
+        } else if (state.suggestOpen) {
+          closeSuggestModal();
+        } else {
+          closeDrawer();
+        }
       });
+
+      let lastScrollY = window.scrollY || 0;
+      window.addEventListener("scroll", () => {
+        if (!headerEl) return;
+        if (!isDrawerMode() || state.drawerOpen || state.settingsOpen || state.suggestOpen || state.chartFullscreen) {
+          headerEl.classList.remove("header-hidden");
+          lastScrollY = window.scrollY || 0;
+          return;
+        }
+        const y = window.scrollY || 0;
+        if (y <= 40) {
+          headerEl.classList.remove("header-hidden");
+        } else if (y - lastScrollY > 8) {
+          headerEl.classList.add("header-hidden");
+        } else if (lastScrollY - y > 8) {
+          headerEl.classList.remove("header-hidden");
+        }
+        lastScrollY = y;
+      }, { passive: true });
 
       if (drawerMedia) {
         const onModeChange = () => {
-          state.drawerOpen = false;
+          if (headerEl && !isDrawerMode()) headerEl.classList.remove("header-hidden");
           syncSidebarUI();
           syncHeaderOffset();
           if (state.lastData) renderChart(state.lastData);

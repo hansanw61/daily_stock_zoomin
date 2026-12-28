@@ -18,6 +18,7 @@ from tw_strategy_app.app import create_app
 from tw_strategy_app.config import TwStrategySettings, load_settings, normalize_provider
 from tw_strategy_app.market_store import SharedTwMarketDataStore, normalize_tw_symbol
 from tw_strategy_app.shared_cache import TwSharedCache
+from tw_strategy_app.stock_directory import TwStockDirectory, TwStockEntry
 from tw_strategy_app.strategy_engine import TW_CORE_STRATEGIES, evaluate_strategies
 from tw_strategy_app.watchlist_sync import TwWatchlistEnvSync
 
@@ -412,7 +413,14 @@ def test_fastapi_endpoints_end_to_end(tmp_path: Path):
         }
         return json.dumps(payload, ensure_ascii=False), "mock-gemini"
 
-    app = create_app(settings, store=store, watchlist_sync=wl_sync, llm_caller=_fake_llm)
+    directory = TwStockDirectory(db_path=tmp_path / "shared.db", fetcher_fn=lambda: [])
+    app = create_app(
+        settings,
+        store=store,
+        watchlist_sync=wl_sync,
+        stock_directory=directory,
+        llm_caller=_fake_llm,
+    )
     client = TestClient(app)
 
     assert client.get("/").status_code == 200
@@ -463,29 +471,164 @@ def test_fastapi_endpoints_end_to_end(tmp_path: Path):
     assert client.get("/api/watchlist").json()["count"] == 0
 
 
-def test_index_html_has_collapsible_sidebar():
+def test_stock_directory_name_otc_and_suggestions(tmp_path: Path):
+    fetched = [
+        TwStockEntry(code="2002.TW", bare_code="2002", name="中鋼", market="twse"),
+        TwStockEntry(code="2013.TW", bare_code="2013", name="中鋼構", market="twse"),
+        TwStockEntry(code="5347.TWO", bare_code="5347", name="世界", market="tpex"),
+        TwStockEntry(code="6488.TWO", bare_code="6488", name="環球晶", market="tpex"),
+    ]
+    directory = TwStockDirectory(db_path=tmp_path / "dir.db", fetcher_fn=lambda: fetched)
+
+    # Exact Chinese name -> canonical TW symbol
+    r_name = directory.resolve_or_suggest("中鋼")
+    assert r_name["status"] == "resolved"
+    assert r_name["candidates"] == ["2002.TW"]
+
+    # Wrapped quotes are stripped automatically
+    r_quoted = directory.resolve_or_suggest("'中鋼'")
+    assert r_quoted["status"] == "resolved"
+    assert r_quoted["candidates"] == ["2002.TW"]
+
+    # Bare OTC code auto-detects .TWO without market hint
+    r_otc = directory.resolve_or_suggest("5347")
+    assert r_otc["status"] == "resolved"
+    assert r_otc["candidates"] == ["5347.TWO"]
+
+    # Multiple matches -> ambiguous with ranked suggestions
+    r_amb = directory.resolve_or_suggest("鋼")
+    assert r_amb["status"] == "ambiguous"
+    assert any(s["code"] == "2002.TW" for s in r_amb["suggestions"])
+
+    # Typo / not found -> suggestions including 中鋼
+    r_miss = directory.resolve_or_suggest("中剛")
+    assert r_miss["status"] == "not_found"
+    assert len(r_miss["suggestions"]) > 0
+    assert any(s["code"] == "2002.TW" for s in r_miss["suggestions"])
+
+    # Non-TW foreign ticker still raises ValueError
+    with pytest.raises(ValueError):
+        directory.resolve_or_suggest("AAPL")
+
+
+def test_api_smart_lookup_otc_probe_and_not_found_modal_payload(tmp_path: Path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("STOCK_LIST=\n", encoding="utf-8")
+    db = _InMemoryDailyDB()
+    cache = TwSharedCache(db_path=tmp_path / "shared.db")
+    directory = TwStockDirectory(db_path=tmp_path / "shared.db", fetcher_fn=lambda: [])
+    fixed_now = datetime(2026, 12, 24, 15, 0, tzinfo=_TPE)
+    up_df = _make_ohlcv(80, end=date(2026, 12, 24), pattern="uptrend")
+
+    yf = MagicMock()
+
+    def _fake_daily(code: str, start_date: str = "", end_date: str = ""):
+        # Unknown bare code 6805 only exists on .TWO; 9999 exists nowhere.
+        if code in ("6805.TW", "9999.TW", "9999.TWO"):
+            return pd.DataFrame()
+        return up_df
+
+    yf.get_daily_data.side_effect = _fake_daily
+    yf.get_realtime_quote.side_effect = lambda code: _fake_quote(code, RealtimeSource.YFINANCE, "")
+
+    settings = TwStrategySettings(provider="yfinance", default_kline_days=60, auto_add_env=True)
+    store = SharedTwMarketDataStore(
+        settings, db=db, shared_cache=cache, yfinance_fetcher=yf, now_fn=lambda: fixed_now
+    )
+    wl_sync = TwWatchlistEnvSync(env_path=env_file)
+    app = create_app(settings, store=store, watchlist_sync=wl_sync, stock_directory=directory)
+    client = TestClient(app)
+
+    # Search endpoint
+    sr = client.get("/api/symbols/search?q=中鋼")
+    assert sr.status_code == 200
+    assert sr.json()["items"][0]["code"] == "2002.TW"
+
+    # Analyze by Chinese name resolves and populates Chinese stock_name
+    r1 = client.post("/api/analyze", json={"code": "中鋼", "include_institutional": False})
+    assert r1.status_code == 200
+    b1 = r1.json()
+    assert b1["code"] == "2002.TW"
+    assert b1["stock_name"] == "中鋼"
+
+    # Unknown bare code auto-probes .TW -> empty -> falls back to .TWO
+    r_otc = client.post("/api/analyze", json={"code": "6805", "include_institutional": False})
+    assert r_otc.status_code == 200
+    assert r_otc.json()["code"] == "6805.TWO"
+
+    # Typo Chinese name -> structured 404 with suggestions; must not touch .env
+    env_before = env_file.read_text(encoding="utf-8")
+    r_miss = client.post("/api/analyze", json={"code": "中剛", "include_institutional": False})
+    assert r_miss.status_code == 404
+    detail = r_miss.json()["detail"]
+    assert detail["error_code"] == "SYMBOL_NOT_FOUND"
+    assert isinstance(detail["suggestions"], list) and len(detail["suggestions"]) > 0
+    assert env_file.read_text(encoding="utf-8") == env_before
+
+    # Unknown numeric code failing both .TW and .TWO -> structured 404 with suggestions
+    r_num_miss = client.post("/api/analyze", json={"code": "9999", "include_institutional": False})
+    assert r_num_miss.status_code == 404
+    assert r_num_miss.json()["detail"]["error_code"] == "SYMBOL_NOT_FOUND"
+    assert len(r_num_miss.json()["detail"]["suggestions"]) > 0
+
+
+def test_index_html_has_strategy_picker_and_single_row_topbar():
     app = create_app(TwStrategySettings(provider="yfinance"))
     client = TestClient(app)
     resp = client.get("/")
     assert resp.status_code == 200
     html = resp.text
-    assert 'id="sidebar-toggle-btn"' in html
+    # First row strictly has 5 controls: strategy picker, input, analyze, AI, settings
+    assert 'id="strategy-picker-btn"' in html
+    assert "台股策略分析" in html
+    assert 'id="code-input"' in html
+    assert 'id="analyze-btn"' in html
+    assert 'id="ai-btn"' in html
+    assert 'id="settings-btn"' in html
+    # Strategy drawer remains intact
     assert 'id="sidebar-panel"' in html
-    assert "sidebar-collapsed" in html
-    assert "tw_strategy_sidebar_collapsed" in html
+    assert 'id="cat-tabs"' in html
+    assert 'id="strategy-list"' in html
+    assert 'id="sidebar-backdrop"' in html
+    assert 'id="drawer-close-btn"' in html
+    assert 'typeof codeOverride === "string"' in html
+    assert 'addEventListener("click", () => runAnalyze())' in html
 
 
-def test_index_html_tablet_and_desktop_responsive_layout():
+def test_index_html_settings_and_suggest_modals():
     app = create_app(TwStrategySettings(provider="yfinance"))
     client = TestClient(app)
     resp = client.get("/")
     assert resp.status_code == 200
     html = resp.text
     assert "viewport-fit=cover" in html
-    assert 'id="options-toggle-btn"' in html
-    assert 'id="topbar-options"' in html
-    assert 'id="sidebar-backdrop"' in html
-    assert 'id="drawer-close-btn"' in html
+    assert 'id="settings-modal"' in html
+    assert 'id="market-select"' in html
+    assert '<option value="AUTO" selected>' in html
+    assert 'id="provider-select"' in html
+    assert 'id="days-select"' in html
+    assert 'id="chk-inst"' in html
+    assert 'id="chk-force"' in html
+    assert 'id="chk-cache-only"' in html
+    assert 'id="chk-auto-env"' in html
+    assert 'id="suggest-modal"' in html
+    assert 'id="suggest-list"' in html
     assert "@media (max-width: 1023px)" in html
-    assert "@media (min-width: 1200px)" in html
     assert "@media (pointer: coarse)" in html
+
+
+def test_index_html_mobile_fullscreen_and_autohide_header():
+    app = create_app(TwStrategySettings(provider="yfinance"))
+    client = TestClient(app)
+    resp = client.get("/")
+    assert resp.status_code == 200
+    html = resp.text
+    assert "apple-mobile-web-app-capable" in html
+    assert "mobile-web-app-capable" in html
+    assert 'id="chart-card"' in html
+    assert 'id="chart-fullscreen-btn"' in html
+    assert 'id="chart-fullscreen-exit-btn"' in html
+    assert "chart-fullscreen" in html
+    assert "header-hidden" in html
+    assert "requestFullscreen" in html
+    assert "@media (max-width: 640px)" in html
