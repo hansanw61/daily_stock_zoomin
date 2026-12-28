@@ -459,3 +459,15 @@ def test_fastapi_endpoints_end_to_end(tmp_path: Path):
     assert wl["items"][0]["has_cache"] is True
     assert client.delete("/api/watchlist/2317.TW").json()["removed"] is True
     assert client.get("/api/watchlist").json()["count"] == 0
+
+
+def test_index_html_has_collapsible_sidebar():
+    app = create_app(TwStrategySettings(provider="yfinance"))
+    client = TestClient(app)
+    resp = client.get("/")
+    assert resp.status_code == 200
+    html = resp.text
+    assert 'id="sidebar-toggle-btn"' in html
+    assert 'id="sidebar-panel"' in html
+    assert "sidebar-collapsed" in html
+    assert "tw_strategy_sidebar_collapsed" in html
