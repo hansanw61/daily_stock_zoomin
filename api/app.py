@@ -158,9 +158,9 @@ def _warn_if_open_cors_without_auth() -> None:
     if is_auth_enabled():
         return
     logger.warning(
-        "CORS_ALLOW_ALL=true is enabled while ADMIN_AUTH_ENABLED is false. "
+        "CORS_ALLOW_ALL=true is enabled while GOOGLE_AUTH_ENABLED is false. "
         "The API will accept browser requests from any origin; only use this "
-        "on trusted local networks or enable admin authentication."
+        "on trusted local networks or enable Google OAuth authentication."
     )
 
 from api.v1 import api_v1_router
@@ -344,8 +344,8 @@ def create_app(static_dir: Optional[Path] = None) -> FastAPI:
             "- 历史记录：查询历史分析报告\n"
             "- 股票数据：获取行情数据\n\n"
             "## 认证方式\n"
-            "支持可选管理员认证：ADMIN_AUTH_ENABLED=true 时，除登录、状态、健康检查和 "
-            "OpenAPI 文档外，/api/v1/* 需要有效管理员会话 Cookie；关闭时不强制认证。"
+            "支持 Google OAuth 2.0 登入与 Admin 核准制：GOOGLE_AUTH_ENABLED=true 时，除登录、状态、健康检查和 "
+            "OpenAPI 文档外，/api/v1/* 需要已核准的 Google 会话 Cookie；关闭时不强制认证。"
         ),
         version="1.0.0",
         lifespan=app_lifespan,

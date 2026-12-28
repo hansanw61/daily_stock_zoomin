@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Search, Sparkles } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useUiLanguage } from '../../contexts/UiLanguageContext';
+import { useAuth } from '../../contexts/AuthContext';
 import { toTraditionalChinese } from '../../utils/zhTradConverter';
 import { useStockIndex } from '../../hooks/useStockIndex';
 import type { Market } from '../../types/stockIndex';
@@ -34,6 +35,7 @@ const STATIC_COMMANDS: PaletteItem[] = [
   { id: 'nav-alerts', titleZh: '实时告警中心', titleEn: 'Alerts', subtitleZh: '价格与观点失效盯盘触发器', subtitleEn: 'Price & thesis watch rules', keywords: 'alerts monitor 告警 盯盘 监控', to: '/alerts' },
   { id: 'nav-data', titleZh: '数据源中心', titleEn: 'Data Center', subtitleZh: '行情源可用性与优先级诊断', subtitleEn: 'Quote & news source diagnostics', keywords: 'data provider quote 数据中心 行情', to: '/data' },
   { id: 'nav-usage', titleZh: 'Token 用量监控', titleEn: 'Token Usage', subtitleZh: 'LLM 调用统计与费用核算', subtitleEn: 'LLM calls & token accounting', keywords: 'usage token llm cost 用量 统计', to: '/usage' },
+  { id: 'nav-admin-accounts', titleZh: '账号核准与清单管理', titleEn: 'Accounts & Approvals', subtitleZh: '审核 Google 账号与编辑文字清单', subtitleEn: 'Approve accounts & edit allowlist', keywords: 'admin accounts allowlist approve 账号 审核 管理', to: '/admin/accounts' },
   { id: 'nav-settings', titleZh: '系统设置', titleEn: 'Settings', subtitleZh: '全局参数搜索与系统体检', subtitleEn: 'System configuration & Doctor', keywords: 'settings config env doctor 设置 配置 体检', to: '/settings' },
   { id: 'cfg-llm', titleZh: '设置 -> AI 模型接入', titleEn: 'Settings -> AI Models', subtitleZh: '管理 Gemini / DeepSeek / Modelflare / 多渠道', subtitleEn: 'Configure LLM channels & keys', keywords: 'llm model api key gemini deepseek modelflare 模型 渠道', to: '/settings?category=ai_model' },
   { id: 'cfg-notify', titleZh: '设置 -> 推送通知', titleEn: 'Settings -> Notifications', subtitleZh: '配置微信/飞书/Telegram/Discord 并一键测试', subtitleEn: 'Configure & test webhooks', keywords: 'notify webhook wechat feishu telegram discord 通知 推送 飞书 微信', to: '/settings?category=notification' },
@@ -72,6 +74,7 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
 const CommandPaletteDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const navigate = useNavigate();
   const { language, t } = useUiLanguage();
+  const { authEnabled, isAdmin } = useAuth();
   const { index: stockIndex } = useStockIndex();
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -136,6 +139,8 @@ const CommandPaletteDialog: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     const list: RenderedPaletteItem[] = [];
 
     for (const cmd of STATIC_COMMANDS) {
+      if (cmd.id === 'nav-admin-accounts' && !isAdmin) continue;
+      if (cmd.id === 'nav-usage' && authEnabled && !isAdmin) continue;
       const title = language === 'en' ? cmd.titleEn : cmd.titleZh;
       const subtitle = language === 'en' ? cmd.subtitleEn : cmd.subtitleZh;
       if (
@@ -198,7 +203,7 @@ const CommandPaletteDialog: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     }
 
     return list;
-  }, [language, query, stockIndex, t]);
+  }, [authEnabled, isAdmin, language, query, stockIndex, t]);
 
   const activeIndex = items.length > 0 ? Math.min(selectedIndex, items.length - 1) : 0;
 

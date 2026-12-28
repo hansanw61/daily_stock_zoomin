@@ -158,8 +158,6 @@ vi.mock('../../utils/constants', async () => {
 vi.mock('../../components/settings', async () => {
   const { LLMChannelEditor: RealLLMChannelEditor } = await vi.importActual<typeof import('../../components/settings/LLMChannelEditor')>('../../components/settings/LLMChannelEditor');
   return ({
-  AuthSettingsCard: () => <div>认证与登录保护</div>,
-  ChangePasswordCard: () => <div>修改密码</div>,
   IntelligentImport: ({
     onMerged,
   }: {
@@ -694,7 +692,16 @@ describe('SettingsPage', () => {
     desktopOnUpdateStateChange.mockImplementation(() => () => undefined);
     useAuthMock.mockReturnValue({
       authEnabled: true,
-      passwordChangeable: true,
+      isAdmin: true,
+      loggedIn: true,
+      user: {
+        email: 'hans.anw61@gmail.com',
+        name: 'Hans',
+        role: 'admin',
+        status: 'approved',
+        note: '',
+        updatedAt: '',
+      },
       refreshStatus,
     });
     useSystemConfigMock.mockReturnValue(buildSystemConfigState());
@@ -714,12 +721,12 @@ describe('SettingsPage', () => {
     resetSharedDesktopUpdateState();
   });
 
-  it('renders category navigation and auth settings modules', async () => {
+  it('renders category navigation without legacy password auth modules', async () => {
     renderSettingsPage();
 
     expect(await screen.findByRole('heading', { name: '系统设置' })).toBeInTheDocument();
-    expect(screen.getByText('认证与登录保护')).toBeInTheDocument();
-    expect(screen.getByText('修改密码')).toBeInTheDocument();
+    expect(screen.queryByText('认证与登录保护')).not.toBeInTheDocument();
+    expect(screen.queryByText('修改密码')).not.toBeInTheDocument();
     expect(load).toHaveBeenCalled();
   });
 
@@ -3129,7 +3136,9 @@ describe('SettingsPage', () => {
   it('disables env backup actions when web auth is not enabled', () => {
     useAuthMock.mockReturnValue({
       authEnabled: false,
-      passwordChangeable: false,
+      isAdmin: false,
+      loggedIn: false,
+      user: null,
       refreshStatus,
     });
 
@@ -3152,7 +3161,16 @@ describe('SettingsPage', () => {
     }));
     useAuthMock.mockReturnValue({
       authEnabled: true,
-      passwordChangeable: true,
+      isAdmin: true,
+      loggedIn: true,
+      user: {
+        email: 'hans.anw61@gmail.com',
+        name: 'Hans',
+        role: 'admin',
+        status: 'approved',
+        note: '',
+        updatedAt: '',
+      },
       refreshStatus,
     });
 

@@ -21,6 +21,7 @@ const TITLES: Record<string, { title: UiTextKey; description: UiTextKey }> = {
   '/alerts': { title: 'layout.route.alerts.title', description: 'layout.route.alerts.description' },
   '/data': { title: 'layout.route.dataCenter.title', description: 'layout.route.dataCenter.description' },
   '/usage': { title: 'layout.route.usage.title', description: 'layout.route.usage.description' },
+  '/admin/accounts': { title: 'layout.route.adminAccounts.title', description: 'layout.route.adminAccounts.description' },
   '/settings': { title: 'layout.route.settings.title', description: 'layout.route.settings.description' },
 };
 

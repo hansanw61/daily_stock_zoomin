@@ -255,6 +255,9 @@
       padding: 16px;
       box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
     }
+    .modal-dialog.modal-wide {
+      width: min(680px, 100%);
+    }
     .modal-header {
       display: flex;
       justify-content: space-between;
@@ -279,8 +282,31 @@
       font-weight: 600;
       color: var(--muted);
     }
-    .modal-field select {
+    .modal-field select,
+    .modal-field input[type="text"] {
       width: 100%;
+    }
+    .modal-section-title {
+      margin: 14px 0 10px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .inline-field-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .inline-field-row input[type="text"] {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .modal-grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
     }
     .modal-chk-list {
       display: flex;
@@ -735,6 +761,45 @@
         <label><input id="chk-cache-only" type="checkbox" />僅讀取本地快取</label>
         <label><input id="chk-auto-env" type="checkbox" checked />分析成功後自動加入 .env 自選清單</label>
       </div>
+      <div class="modal-section-title">AI 解盤模型</div>
+      <div class="modal-field">
+        <label for="ai-provider-select">AI 提供者</label>
+        <select id="ai-provider-select">
+          <option value="auto">自動（沿用 .env 設定）</option>
+          <option value="gemini">Google Gemini API</option>
+          <option value="vertexai">Google Vertex AI</option>
+          <option value="openrouter">OpenRouter</option>
+          <option value="local">本地 LLM (Ollama / LM Studio / vLLM)</option>
+        </select>
+      </div>
+      <div id="ai-provider-hint" class="muted" style="font-size:12px;margin:-6px 0 10px;"></div>
+      <div class="modal-field">
+        <label for="ai-model-input">模型名稱（選填，留空使用預設）</label>
+        <input id="ai-model-input" type="text" list="ai-model-datalist" placeholder="留空使用預設模型" autocomplete="off" />
+        <datalist id="ai-model-datalist"></datalist>
+      </div>
+      <div id="ai-vertex-fields" style="display:none;">
+        <div class="modal-grid-2">
+          <div class="modal-field">
+            <label for="ai-vertex-project">Vertex Project ID</label>
+            <input id="ai-vertex-project" type="text" placeholder="留空讀 .env VERTEXAI_PROJECT" autocomplete="off" />
+          </div>
+          <div class="modal-field">
+            <label for="ai-vertex-location">Vertex Location</label>
+            <input id="ai-vertex-location" type="text" placeholder="us-central1" autocomplete="off" />
+          </div>
+        </div>
+      </div>
+      <div id="ai-local-fields" style="display:none;">
+        <div class="modal-field">
+          <label for="ai-local-url">本地 LLM 端點位址</label>
+          <div class="inline-field-row">
+            <input id="ai-local-url" type="text" placeholder="http://127.0.0.1:11434 或 http://127.0.0.1:1234/v1" autocomplete="off" />
+            <button id="ai-detect-local-btn" type="button" class="btn">偵測模型</button>
+          </div>
+          <div id="ai-local-detect-msg" class="muted" style="font-size:12px;"></div>
+        </div>
+      </div>
       <div class="modal-footer">
         <button id="settings-done-btn" type="button" class="btn btn-primary">完成</button>
       </div>
@@ -751,6 +816,23 @@
       <div id="suggest-list" class="suggest-list"></div>
       <div class="modal-footer">
         <button id="suggest-cancel-btn" type="button" class="btn">返回修改</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="ai-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ai-modal-title">
+    <div class="modal-dialog modal-wide">
+      <div class="modal-header">
+        <h3 id="ai-modal-title" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          AI 策略深度解讀 <span class="badge accent" id="ai-model-badge">--</span>
+        </h3>
+        <button id="ai-modal-close-btn" type="button" class="btn btn-ghost" aria-label="關閉 AI 解讀視窗">✕ 關閉</button>
+      </div>
+      <div id="ai-cache-meta" class="muted" style="font-size:12px;margin:-6px 0 10px;"></div>
+      <div id="ai-content" class="ai-box"></div>
+      <div class="modal-footer">
+        <button id="ai-rerun-btn" type="button" class="btn" title="忽略 12 小時快取重新呼叫 AI">重新解讀</button>
+        <button id="ai-done-btn" type="button" class="btn btn-primary">關閉</button>
       </div>
     </div>
   </div>
@@ -851,11 +933,6 @@
           <div id="kline-chart"></div>
         </div>
 
-        <div class="card" id="ai-card" style="display:none;">
-          <h2>AI 策略深度解讀 <span class="badge accent" id="ai-model-badge">--</span></h2>
-          <div id="ai-content" class="ai-box"></div>
-        </div>
-
         <div class="card">
           <h2>選定策略檢核結果（<span id="sel-res-count">0</span>）</h2>
           <div id="selected-strategies-grid" class="strat-grid"></div>
@@ -885,6 +962,9 @@
   </main>
 
   <script>
+    const AI_PREFS_STORAGE_KEY = "tw_strategy_ai_prefs";
+    const AI_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
+
     const state = {
       strategies: [],
       selectedIds: new Set(["bollinger_squeeze", "rsi_mean_reversion", "turtle_donchian", "momentum_quality", "vcp_breakout"]),
@@ -898,7 +978,10 @@
       drawerOpen: false,
       settingsOpen: false,
       suggestOpen: false,
+      aiModalOpen: false,
       chartFullscreen: false,
+      aiProvidersMeta: [],
+      aiLocalModelsCache: [],
     };
 
     const drawerMedia = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 1023px)") : null;
@@ -932,20 +1015,124 @@
       return lots.toLocaleString("zh-TW", { maximumFractionDigits: 0 }) + " 張";
     }
 
+    function saveAiPrefs() {
+      try {
+        localStorage.setItem(AI_PREFS_STORAGE_KEY, JSON.stringify({
+          provider: $("ai-provider-select").value,
+          model: $("ai-model-input").value.trim(),
+          vertex_project: $("ai-vertex-project").value.trim(),
+          vertex_location: $("ai-vertex-location").value.trim(),
+          local_base_url: $("ai-local-url").value.trim(),
+        }));
+      } catch (_) {}
+    }
+
+    function loadAiPrefs() {
+      try {
+        const raw = localStorage.getItem(AI_PREFS_STORAGE_KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function syncAiSettingsUI() {
+      const prov = $("ai-provider-select").value || "auto";
+      const meta = (state.aiProvidersMeta || []).find((p) => p.id === prov);
+      const hintEl = $("ai-provider-hint");
+      if (hintEl) {
+        if (meta) {
+          const cls = meta.configured ? "pass" : "muted";
+          hintEl.innerHTML = `<span class="${cls}">${meta.configured ? "● " : "○ "}${esc(meta.status_hint || "")}</span>`;
+        } else {
+          hintEl.textContent = "";
+        }
+      }
+      const vertexFields = $("ai-vertex-fields");
+      if (vertexFields) vertexFields.style.display = prov === "vertexai" ? "block" : "none";
+      const localFields = $("ai-local-fields");
+      if (localFields) localFields.style.display = prov === "local" ? "block" : "none";
+
+      const modelInput = $("ai-model-input");
+      if (modelInput) {
+        modelInput.placeholder = meta && meta.default_model
+          ? `留空預設：${meta.default_model}`
+          : "留空使用預設模型";
+      }
+      const datalist = $("ai-model-datalist");
+      if (datalist) {
+        const options = prov === "local" && state.aiLocalModelsCache.length
+          ? state.aiLocalModelsCache
+          : ((meta && Array.isArray(meta.suggested_models)) ? meta.suggested_models : []);
+        datalist.innerHTML = options.map((m) => `<option value="${esc(m)}"></option>`).join("");
+      }
+    }
+
+    async function detectLocalModels() {
+      const btn = $("ai-detect-local-btn");
+      const msgEl = $("ai-local-detect-msg");
+      const baseUrl = $("ai-local-url").value.trim() || "http://127.0.0.1:11434";
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "偵測中";
+      }
+      if (msgEl) msgEl.textContent = "正在探測本地模型清單...";
+      try {
+        const resp = await fetch(`/api/llm/local-models?base_url=${encodeURIComponent(baseUrl)}`);
+        const data = await resp.json();
+        if (!resp.ok) {
+          throw new Error(extractErrorMessage(data, "端點位址不合法"));
+        }
+        const models = Array.isArray(data.models) ? data.models : [];
+        state.aiLocalModelsCache = models;
+        syncAiSettingsUI();
+        if (models.length > 0) {
+          const curModel = $("ai-model-input").value.trim();
+          if (!curModel || !models.includes(curModel)) {
+            $("ai-model-input").value = models[0];
+            saveAiPrefs();
+          }
+          if (msgEl) msgEl.innerHTML = `<span class="pass">已偵測到 ${models.length} 個本地模型（${esc(data.protocol || "local")}）</span>`;
+        } else if (data.available) {
+          if (msgEl) msgEl.textContent = "已連線，但該服務尚未載入任何模型。";
+        } else {
+          if (msgEl) msgEl.textContent = `無法連線：${data.error || "請確認 Ollama / LM Studio 已啟動"}`;
+        }
+      } catch (err) {
+        if (msgEl) msgEl.textContent = `偵測失敗：${err.message}`;
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "偵測模型";
+        }
+      }
+    }
+
     async function loadInit() {
       try {
-        const [settingsResp, stratResp, healthResp] = await Promise.all([
+        const [settingsResp, stratResp, healthResp, llmResp] = await Promise.all([
           fetch("/api/settings"),
           fetch("/api/strategies"),
           fetch("/api/health"),
+          fetch("/api/llm/providers"),
         ]);
         const settings = await settingsResp.json();
         const stratData = await stratResp.json();
         const health = await healthResp.json();
+        const llmData = llmResp.ok ? await llmResp.json() : { providers: [] };
 
         $("provider-select").value = settings.provider || "yfinance";
         $("days-select").value = String(settings.default_kline_days || 120);
         $("chk-auto-env").checked = Boolean(settings.auto_add_env);
+
+        state.aiProvidersMeta = Array.isArray(llmData.providers) ? llmData.providers : [];
+        const savedAi = loadAiPrefs() || {};
+        $("ai-provider-select").value = savedAi.provider || llmData.default_provider || settings.ai_provider || "auto";
+        $("ai-model-input").value = savedAi.model !== undefined ? savedAi.model : (llmData.default_model || settings.ai_model || "");
+        $("ai-vertex-project").value = savedAi.vertex_project !== undefined ? savedAi.vertex_project : (llmData.vertex_project || settings.vertex_project || "");
+        $("ai-vertex-location").value = savedAi.vertex_location || llmData.vertex_location || settings.vertex_location || "us-central1";
+        $("ai-local-url").value = savedAi.local_base_url || llmData.local_base_url || settings.local_base_url || "http://127.0.0.1:11434";
+        syncAiSettingsUI();
 
         state.strategies = stratData.items || [];
         renderStrategyList();
@@ -1094,7 +1281,60 @@
     }
 
     function syncBodyModalLock() {
-      document.body.classList.toggle("modal-lock", state.settingsOpen || state.suggestOpen);
+      document.body.classList.toggle("modal-lock", state.settingsOpen || state.suggestOpen || state.aiModalOpen);
+    }
+
+    function setAiModalOpen(open) {
+      state.aiModalOpen = Boolean(open);
+      const modalEl = $("ai-modal");
+      if (modalEl) modalEl.classList.toggle("open", state.aiModalOpen);
+      syncBodyModalLock();
+    }
+
+    function formatRemainingValidity(savedAt, ttlMs = AI_CACHE_TTL_MS) {
+      const remainMs = Math.max(0, ttlMs - (Date.now() - savedAt));
+      const totalMins = Math.floor(remainMs / 60000);
+      const hrs = Math.floor(totalMins / 60);
+      const mins = totalMins % 60;
+      if (hrs <= 0 && mins <= 0) return "剩餘不到 1 分鐘";
+      if (hrs <= 0) return `剩餘 ${mins} 分`;
+      return `剩餘 ${hrs} 小時 ${mins} 分`;
+    }
+
+    function renderAiResult(data) {
+      $("ai-model-badge").textContent = data.model_used || data.provider_used || "LLM";
+      const fromCache = Boolean(data.cache_hit);
+      const parsedAt = data.cached_at ? Date.parse(data.cached_at) : NaN;
+      const savedAt = Number.isFinite(parsedAt) ? parsedAt : Date.now();
+      const ttlMs = Number(data.cache_ttl_seconds) > 0 ? Number(data.cache_ttl_seconds) * 1000 : AI_CACHE_TTL_MS;
+      const metaEl = $("ai-cache-meta");
+      if (metaEl) {
+        const timeStr = new Date(savedAt).toLocaleString("zh-TW", { hour12: false });
+        const remainText = formatRemainingValidity(savedAt, ttlMs);
+        metaEl.innerHTML = fromCache
+          ? `<span class="pass">● 使用 12 小時內共用快取（電腦與平板同步）</span>（產生於 ${esc(timeStr)}，${esc(remainText)}）`
+          : `<span>分析時間：${esc(timeStr)}（已寫入共用快取，保留 12 小時，${esc(remainText)}）</span>`;
+      }
+      const commentsHtml = (data.strategy_comments || []).map((c) =>
+        `<li><span><strong>${esc(c.name || c.id)}</strong>（${esc(c.verdict || "")}）：${esc(c.comment || "")}</span></li>`
+      ).join("");
+      const risksHtml = (data.risk_warnings || []).map((r) => `<li>${esc(r)}</li>`).join("");
+      $("ai-content").innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+          <div>
+            <span class="badge accent">${esc(data.action)}</span>
+            <span class="badge">信心：${esc(data.confidence)}</span>
+            <span class="badge ok">已略過新聞</span>
+          </div>
+          <div class="score-pill">${esc(data.score)} / 100</div>
+        </div>
+        <p style="margin:6px 0 10px;">${esc(data.summary)}</p>
+        <div class="levels">
+          進場參考：${esc(data.entry_zone || "--")} ｜ 停損：${esc(data.stop_loss || "--")} ｜ 目標：${esc(data.target_price || "--")}
+        </div>
+        ${commentsHtml ? `<ul class="checklist" style="margin-top:10px;">${commentsHtml}</ul>` : ""}
+        ${risksHtml ? `<div class="limit-note"><strong>風險提示：</strong><ul style="margin:4px 0 0 18px;padding:0;">${risksHtml}</ul></div>` : ""}
+      `;
     }
 
     function setSettingsOpen(open) {
@@ -1114,7 +1354,7 @@
 
       $("analyze-btn").disabled = true;
       $("analyze-btn").textContent = "分析中";
-      $("ai-card").style.display = "none";
+      setAiModalOpen(false);
       hideBanner();
 
       try {
@@ -1167,11 +1407,15 @@
       }
     }
 
-    async function runAI() {
+    async function runAI(forceRefresh = false) {
       if (!state.lastData) return;
       $("ai-btn").disabled = true;
       $("ai-btn").textContent = "解讀中";
-      $("ai-card").style.display = "block";
+      const rerunBtn = $("ai-rerun-btn");
+      if (rerunBtn) rerunBtn.disabled = true;
+      setAiModalOpen(true);
+      const metaEl = $("ai-cache-meta");
+      if (metaEl) metaEl.textContent = forceRefresh ? "正在忽略快取重新呼叫 AI 模型..." : "正在查詢 12 小時共用快取 / AI 模型...";
       $("ai-content").innerHTML = '<div class="muted">正在依據快取 K 線與策略規則產生繁體中文解讀（已略過新聞搜尋）...</div>';
       try {
         const resp = await fetch("/api/analyze/ai", {
@@ -1184,6 +1428,12 @@
             provider: state.lastData.provider_used,
             days: Number($("days-select").value),
             include_institutional: $("chk-inst").checked,
+            ai_provider: $("ai-provider-select").value,
+            ai_model: $("ai-model-input").value.trim() || null,
+            vertex_project: $("ai-vertex-project").value.trim() || null,
+            vertex_location: $("ai-vertex-location").value.trim() || null,
+            local_base_url: $("ai-local-url").value.trim() || null,
+            force_refresh: Boolean(forceRefresh),
           }),
         });
         const data = await resp.json();
@@ -1195,38 +1445,20 @@
             typeof data.detail === "object" &&
             Array.isArray(data.detail.suggestions)
           ) {
-            $("ai-card").style.display = "none";
+            setAiModalOpen(false);
             openSuggestModal(data.detail.message, data.detail.suggestions);
             return;
           }
           throw new Error(extractErrorMessage(data, "AI 解讀失敗"));
         }
-        $("ai-model-badge").textContent = data.model_used || "LLM";
-        const commentsHtml = (data.strategy_comments || []).map((c) =>
-          `<li><span><strong>${esc(c.name || c.id)}</strong>（${esc(c.verdict || "")}）：${esc(c.comment || "")}</span></li>`
-        ).join("");
-        const risksHtml = (data.risk_warnings || []).map((r) => `<li>${esc(r)}</li>`).join("");
-        $("ai-content").innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <div>
-              <span class="badge accent">${esc(data.action)}</span>
-              <span class="badge">信心：${esc(data.confidence)}</span>
-              <span class="badge ok">已略過新聞</span>
-            </div>
-            <div class="score-pill">${esc(data.score)} / 100</div>
-          </div>
-          <p style="margin:6px 0 10px;">${esc(data.summary)}</p>
-          <div class="levels">
-            進場參考：${esc(data.entry_zone || "--")} ｜ 停損：${esc(data.stop_loss || "--")} ｜ 目標：${esc(data.target_price || "--")}
-          </div>
-          ${commentsHtml ? `<ul class="checklist" style="margin-top:10px;">${commentsHtml}</ul>` : ""}
-          ${risksHtml ? `<div class="limit-note"><strong>風險提示：</strong><ul style="margin:4px 0 0 18px;padding:0;">${risksHtml}</ul></div>` : ""}
-        `;
+        renderAiResult(data);
       } catch (err) {
+        if (metaEl) metaEl.textContent = "";
         $("ai-content").innerHTML = `<div style="color:#fca5a5;">AI 解讀無法執行：${esc(err.message)}</div>`;
       } finally {
         $("ai-btn").disabled = false;
         $("ai-btn").textContent = "AI解讀";
+        if (rerunBtn) rerunBtn.disabled = false;
       }
     }
 
@@ -1463,7 +1695,7 @@
     }
 
     $("analyze-btn").addEventListener("click", () => runAnalyze());
-    $("ai-btn").addEventListener("click", runAI);
+    $("ai-btn").addEventListener("click", () => runAI(false));
     $("code-input").addEventListener("keydown", (e) => { if (e.key === "Enter") runAnalyze(); });
     $("provider-select").addEventListener("change", loadWatchlist);
     $("wl-refresh-btn").addEventListener("click", loadWatchlist);
@@ -1554,6 +1786,20 @@
         });
       }
 
+      const aiProvSel = $("ai-provider-select");
+      if (aiProvSel) {
+        aiProvSel.addEventListener("change", () => {
+          syncAiSettingsUI();
+          saveAiPrefs();
+        });
+      }
+      ["ai-model-input", "ai-vertex-project", "ai-vertex-location", "ai-local-url"].forEach((id) => {
+        const el = $(id);
+        if (el) el.addEventListener("change", saveAiPrefs);
+      });
+      const detectLocalBtn = $("ai-detect-local-btn");
+      if (detectLocalBtn) detectLocalBtn.addEventListener("click", detectLocalModels);
+
       const suggestCloseBtn = $("suggest-close-btn");
       if (suggestCloseBtn) suggestCloseBtn.addEventListener("click", closeSuggestModal);
       const suggestCancelBtn = $("suggest-cancel-btn");
@@ -1562,6 +1808,19 @@
       if (suggestModal) {
         suggestModal.addEventListener("click", (e) => {
           if (e.target === suggestModal) closeSuggestModal();
+        });
+      }
+
+      const aiCloseBtn = $("ai-modal-close-btn");
+      if (aiCloseBtn) aiCloseBtn.addEventListener("click", () => setAiModalOpen(false));
+      const aiDoneBtn = $("ai-done-btn");
+      if (aiDoneBtn) aiDoneBtn.addEventListener("click", () => setAiModalOpen(false));
+      const aiRerunBtn = $("ai-rerun-btn");
+      if (aiRerunBtn) aiRerunBtn.addEventListener("click", () => runAI(true));
+      const aiModal = $("ai-modal");
+      if (aiModal) {
+        aiModal.addEventListener("click", (e) => {
+          if (e.target === aiModal) setAiModalOpen(false);
         });
       }
 
@@ -1633,6 +1892,8 @@
         if (e.key !== "Escape") return;
         if (state.chartFullscreen) {
           setChartFullscreen(false);
+        } else if (state.aiModalOpen) {
+          setAiModalOpen(false);
         } else if (state.settingsOpen) {
           setSettingsOpen(false);
         } else if (state.suggestOpen) {
@@ -1645,7 +1906,7 @@
       let lastScrollY = window.scrollY || 0;
       window.addEventListener("scroll", () => {
         if (!headerEl) return;
-        if (!isDrawerMode() || state.drawerOpen || state.settingsOpen || state.suggestOpen || state.chartFullscreen) {
+        if (!isDrawerMode() || state.drawerOpen || state.settingsOpen || state.suggestOpen || state.aiModalOpen || state.chartFullscreen) {
           headerEl.classList.remove("header-hidden");
           lastScrollY = window.scrollY || 0;
           return;

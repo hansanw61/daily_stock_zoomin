@@ -10,11 +10,13 @@ API 依赖注入模块
 3. 提供服务层依赖
 """
 
-from typing import Generator
+from typing import Generator, Optional
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 from sqlalchemy.orm import Session
 
+from src.account_store import AccountRecord
+from src.auth import is_auth_enabled
 from src.storage import DatabaseManager
 from src.config import get_config, Config
 from src.services.system_config_service import SystemConfigService
@@ -85,3 +87,19 @@ def get_runtime_scheduler_service(request: Request) -> RuntimeSchedulerService:
         service = RuntimeSchedulerService()
         request.app.state.runtime_scheduler_service = service
     return service
+
+
+def require_admin(request: Request) -> Optional[AccountRecord]:
+    """Require an approved admin user when auth is enabled."""
+    if not is_auth_enabled():
+        return None
+    user = getattr(request.state, "user", None)
+    if user is None or user.status != "approved" or user.role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "admin_required",
+                "message": "Administrator privileges required",
+            },
+        )
+    return user

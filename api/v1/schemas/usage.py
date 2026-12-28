@@ -25,12 +25,29 @@ class ModelBreakdown(BaseModel):
     max_total_tokens: int = 0
 
 
+class UserUsageBreakdown(BaseModel):
+    user_email: Optional[str] = None
+    calls: int
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int
+
+
+class UsageTrendPoint(BaseModel):
+    date: str = Field(..., description="YYYY-MM-DD date bucket (UTC+8)")
+    calls: int
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int
+
+
 class UsageCallRecord(BaseModel):
     id: int
     called_at: str = Field(..., description="ISO datetime string")
     call_type: str
     model: str
     stock_code: Optional[str] = None
+    user_email: Optional[str] = None
     prompt_tokens: int
     completion_tokens: int
     total_tokens: int
@@ -46,7 +63,9 @@ class UsageSummaryResponse(BaseModel):
     total_tokens: int
     by_call_type: List[CallTypeBreakdown]
     by_model: List[ModelBreakdown]
+    by_user: List[UserUsageBreakdown] = Field(default_factory=list)
 
 
 class UsageDashboardResponse(UsageSummaryResponse):
+    trends: List[UsageTrendPoint] = Field(default_factory=list)
     recent_calls: List[UsageCallRecord]

@@ -1,11 +1,28 @@
+import { API_BASE_URL } from '../utils/constants';
 import apiClient from './index';
+
+export type AuthUserRole = 'admin' | 'user';
+export type AuthUserStatus = 'approved' | 'pending' | 'rejected' | 'disabled';
+
+export type AuthUser = {
+  email: string;
+  name: string;
+  role: AuthUserRole;
+  status: AuthUserStatus;
+  note: string;
+  updatedAt: string;
+};
 
 export type AuthStatusResponse = {
   authEnabled: boolean;
+  googleConfigured: boolean;
   loggedIn: boolean;
-  passwordSet?: boolean;
-  passwordChangeable?: boolean;
-  setupState: 'enabled' | 'password_retained' | 'no_password';
+  user: AuthUser | null;
+};
+
+export type RequestAccessResponse = {
+  ok: boolean;
+  user: AuthUser;
 };
 
 export const authApi = {
@@ -14,52 +31,21 @@ export const authApi = {
     return data;
   },
 
-  async updateSettings(
-    authEnabled: boolean,
-    password?: string,
-    passwordConfirm?: string,
-    currentPassword?: string
-  ): Promise<AuthStatusResponse> {
-    const body: {
-      authEnabled: boolean;
-      password?: string;
-      passwordConfirm?: string;
-      currentPassword?: string;
-    } = { authEnabled };
-    if (password !== undefined) {
-      body.password = password;
-    }
-    if (passwordConfirm !== undefined) {
-      body.passwordConfirm = passwordConfirm;
-    }
-    if (currentPassword !== undefined) {
-      body.currentPassword = currentPassword;
-    }
-    const { data } = await apiClient.post<AuthStatusResponse>('/api/v1/auth/settings', body);
-    return data;
+  getGoogleLoginUrl(redirect = '/'): string {
+    const encoded = encodeURIComponent(redirect || '/');
+    return `${API_BASE_URL}/api/v1/auth/google/login?redirect=${encoded}`;
   },
 
-  async login(password: string, passwordConfirm?: string): Promise<void> {
-    const body: { password: string; passwordConfirm?: string } = { password };
-    if (passwordConfirm !== undefined) {
-      body.passwordConfirm = passwordConfirm;
-    }
-    await apiClient.post('/api/v1/auth/login', body);
-  },
-
-  async changePassword(
-    currentPassword: string,
-    newPassword: string,
-    newPasswordConfirm: string
-  ): Promise<void> {
-    await apiClient.post('/api/v1/auth/change-password', {
-      currentPassword,
-      newPassword,
-      newPasswordConfirm,
+  async submitAccessRequest(note: string): Promise<RequestAccessResponse> {
+    const { data } = await apiClient.post<RequestAccessRequest>('/api/v1/auth/request-access', {
+      note,
     });
+    return data;
   },
 
   async logout(): Promise<void> {
     await apiClient.post('/api/v1/auth/logout');
   },
 };
+
+type RequestAccessRequest = RequestAccessResponse;

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Activity, BarChart3, Bell, BriefcaseBusiness, Database, Gauge, Home, LogOut, MessageSquareQuote, Search, Settings2 } from 'lucide-react';
+import { Activity, BarChart3, Bell, BriefcaseBusiness, Database, Gauge, Home, LogOut, MessageSquareQuote, Search, Settings2, ShieldCheck } from 'lucide-react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAgentChatStore } from '../../stores/agentChatStore';
@@ -25,6 +25,8 @@ type NavItem = {
   icon: React.ComponentType<{ className?: string }>;
   exact?: boolean;
   badge?: 'completion';
+  adminOnly?: boolean;
+  hideWhenNonAdminAuth?: boolean;
 };
 
 type NavGroup = {
@@ -58,14 +60,15 @@ const NAV_GROUPS: NavGroup[] = [
     labelKey: 'layout.navGroup.system',
     items: [
       { key: 'data', labelKey: 'layout.nav.dataCenter', to: '/data', icon: Database },
-      { key: 'usage', labelKey: 'layout.nav.usage', to: '/usage', icon: Gauge },
+      { key: 'usage', labelKey: 'layout.nav.usage', to: '/usage', icon: Gauge, hideWhenNonAdminAuth: true },
+      { key: 'admin-accounts', labelKey: 'layout.nav.adminAccounts', to: '/admin/accounts', icon: ShieldCheck, adminOnly: true },
       { key: 'settings', labelKey: 'layout.nav.settings', to: '/settings', icon: Settings2 },
     ],
   },
 ];
 
 export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNavigate, variant = 'default' }) => {
-  const { authEnabled, logout } = useAuth();
+  const { authEnabled, isAdmin, loggedIn, user, logout } = useAuth();
   const location = useLocation();
   const { t } = useUiLanguage();
   const completionBadge = useAgentChatStore((state) => state.completionBadge);
@@ -130,7 +133,13 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
             ) : groupIndex > 0 ? (
               <div className="my-1 border-t border-border/40" aria-hidden="true" />
             ) : null}
-            {group.items.map(({ key, labelKey, to, icon: Icon, exact, badge }) => {
+            {group.items
+              .filter((item) => {
+                if (item.adminOnly && !isAdmin) return false;
+                if (item.hideWhenNonAdminAuth && authEnabled && !isAdmin) return false;
+                return true;
+              })
+              .map(({ key, labelKey, to, icon: Icon, exact, badge }) => {
               const label = t(labelKey);
               return (
                 <NavLink
@@ -193,6 +202,15 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
         />
       </div>
 
+      {authEnabled && loggedIn && user && !collapsed ? (
+        <div className="mt-4 rounded-2xl border border-border/60 bg-card/50 px-3 py-2 text-xs">
+          <p className="truncate font-medium text-foreground">{user.email}</p>
+          <p className="mt-0.5 text-[11px] text-secondary-text">
+            {user.role === 'admin' ? t('layout.role.admin') : t('layout.role.user')}
+          </p>
+        </div>
+      ) : null}
+
       {authEnabled ? (
         <button
           type="button"
@@ -200,7 +218,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({ collapsed = false, onNav
           className={cn(
             itemInteractiveClass,
             'shrink-0',
-            isRail ? 'mt-1.5' : 'mt-5'
+            isRail ? 'mt-1.5' : loggedIn && user && !collapsed ? 'mt-2' : 'mt-5'
           )}
         >
           <LogOut className={itemIconClass} />

@@ -17,3 +17,16 @@ data_source:
 watchlist:
   # 分析成功後自動去重追加至根目錄 .env 的 STOCK_LIST
   auto_add_env: true
+
+ai:
+  # AI 解盤提供者："auto" (沿用根目錄 .env 設定) | "gemini" | "vertexai" | "openrouter" | "local"
+  provider: "auto"
+  # 指定模型名稱（留空時依提供者套用環境變數或預設模型）
+  model: ""
+  # Vertex AI 選配設定（留空時讀取 .env 的 VERTEXAI_PROJECT / GOOGLE_CLOUD_PROJECT / VERTEXAI_LOCATION）
+  vertex_project: ""
+  vertex_location: "global"
+  # 本地 LLM 端點位址（支援 Ollama http://127.0.0.1:11434 或 LM Studio/vLLM http://127.0.0.1:1234/v1）
+  local_base_url: "http://127.0.0.1:11434"
+  temperature: 0.2
+  max_output_tokens: 2048

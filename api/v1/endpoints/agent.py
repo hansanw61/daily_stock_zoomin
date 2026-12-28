@@ -4,6 +4,7 @@ Agent API endpoints.
 """
 
 import asyncio
+import contextvars
 import json
 import logging
 import uuid
@@ -651,7 +652,8 @@ async def agent_chat_stream(
                          "backend": backend_id, "request_id": request_id, "error_code": None}
                 yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
                 return
-            fut = loop.run_in_executor(None, run_sync, executor, turn)
+            exec_ctx = contextvars.copy_context()
+            fut = loop.run_in_executor(None, exec_ctx.run, run_sync, executor, turn)
             while True:
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=300.0)

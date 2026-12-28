@@ -2,8 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import LoginPage from '../LoginPage';
 
-const { navigate, useSearchParamsMock, useAuthMock } = vi.hoisted(() => ({
-  navigate: vi.fn(),
+const { useSearchParamsMock, useAuthMock } = vi.hoisted(() => ({
   useSearchParamsMock: vi.fn(),
   useAuthMock: vi.fn(),
 }));
@@ -16,7 +15,6 @@ vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
   return {
     ...actual,
-    useNavigate: () => navigate,
     useSearchParams: () => useSearchParamsMock(),
   };
 });
@@ -24,94 +22,90 @@ vi.mock('react-router-dom', async () => {
 describe('LoginPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    document.documentElement.className = 'light';
+    window.localStorage.setItem('dsa.uiLanguage', 'zh');
     useSearchParamsMock.mockReturnValue([new URLSearchParams('redirect=%2Fsettings')]);
   });
 
-  it('blocks first-time setup when confirmation does not match', async () => {
-    const login = vi.fn();
+  it('prompts unauthenticated user to sign in with Google and triggers OAuth flow', () => {
+    const startGoogleLogin = vi.fn();
     useAuthMock.mockReturnValue({
-      login,
-      passwordSet: false,
-      setupState: 'no_password',
+      googleConfigured: true,
+      loggedIn: false,
+      user: null,
+      isPending: false,
+      isRejectedOrDisabled: false,
+      startGoogleLogin,
+      submitAccessRequest: vi.fn(),
+      refreshStatus: vi.fn(),
+      logout: vi.fn(),
     });
 
     render(<LoginPage />);
 
-    fireEvent.change(screen.getByLabelText('管理员密码'), { target: { value: 'passwd6' } });
-    fireEvent.change(screen.getByLabelText('确认密码'), { target: { value: 'passwd7' } });
-    fireEvent.click(screen.getByRole('button', { name: '完成设置并登录' }));
-
-    expect(await screen.findByText('两次输入的密码不一致')).toBeInTheDocument();
-    expect(login).not.toHaveBeenCalled();
-    expect(screen.getByLabelText('管理员密码')).toHaveAttribute('data-appearance', 'login');
-    expect(screen.getByLabelText('确认密码')).toHaveAttribute('data-appearance', 'login');
+    const btn = screen.getByRole('button', { name: '使用 Google 账号登录' });
+    fireEvent.click(btn);
+    expect(startGoogleLogin).toHaveBeenCalledWith('/settings');
   });
 
-  it('navigates to redirect after a successful login', async () => {
+  it('shows pending approval state and allows submitting an access request note', async () => {
+    const submitAccessRequest = vi.fn().mockResolvedValue({ success: true });
+    const refreshStatus = vi.fn().mockResolvedValue(undefined);
     useAuthMock.mockReturnValue({
-      login: vi.fn().mockResolvedValue({ success: true }),
-      passwordSet: true,
-      setupState: 'enabled',
+      googleConfigured: true,
+      loggedIn: true,
+      user: {
+        email: 'newbie@gmail.com',
+        name: 'Newbie',
+        role: 'user',
+        status: 'pending',
+        note: '',
+        updatedAt: '',
+      },
+      isPending: true,
+      isRejectedOrDisabled: false,
+      startGoogleLogin: vi.fn(),
+      submitAccessRequest,
+      refreshStatus,
+      logout: vi.fn(),
     });
 
     render(<LoginPage />);
 
-    fireEvent.change(screen.getByLabelText('登录密码'), { target: { value: 'passwd6' } });
-    fireEvent.click(screen.getByRole('button', { name: '授权进入工作台' }));
+    expect(screen.getByText('申请审核中')).toBeInTheDocument();
+    expect(screen.getByText('newbie@gmail.com')).toBeInTheDocument();
 
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/settings', { replace: true }));
-    expect(screen.getByLabelText('登录密码')).toHaveAttribute('data-appearance', 'login');
+    fireEvent.change(screen.getByLabelText('申请说明（选填）'), {
+      target: { value: '我想测试台股分析' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '送出／更新申请说明' }));
+
+    await waitFor(() => expect(submitAccessRequest).toHaveBeenCalledWith('我想测试台股分析'));
+    expect(await screen.findByText('申请说明已更新，请等待管理员审核。')).toBeInTheDocument();
   });
 
-  it('does not override login theme tokens inline so light mode can take effect', () => {
+  it('shows disabled message for rejected or disabled accounts', () => {
     useAuthMock.mockReturnValue({
-      login: vi.fn(),
-      passwordSet: true,
-      setupState: 'enabled',
+      googleConfigured: true,
+      loggedIn: true,
+      user: {
+        email: 'blocked@gmail.com',
+        name: 'Blocked',
+        role: 'user',
+        status: 'disabled',
+        note: '',
+        updatedAt: '',
+      },
+      isPending: false,
+      isRejectedOrDisabled: true,
+      startGoogleLogin: vi.fn(),
+      submitAccessRequest: vi.fn(),
+      refreshStatus: vi.fn(),
+      logout: vi.fn(),
     });
 
-    const { container } = render(<LoginPage />);
-    const pageRoot = container.firstElementChild as HTMLElement | null;
+    render(<LoginPage />);
 
-    expect(pageRoot).not.toBeNull();
-    expect(pageRoot?.getAttribute('style') ?? '').not.toContain('--login-bg-main');
-  });
-
-  it('guards synchronous double-submit and skips navigation after unmount', async () => {
-    let resolveLogin!: (result: { success: boolean }) => void;
-    const login = vi.fn().mockImplementation(
-      () => new Promise<{ success: boolean }>((resolve) => {
-        resolveLogin = resolve;
-      }),
-    );
-    useAuthMock.mockReturnValue({
-      login,
-      passwordSet: true,
-      setupState: 'enabled',
-    });
-
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      const { unmount } = render(<LoginPage />);
-
-      fireEvent.change(screen.getByLabelText('登录密码'), { target: { value: 'passwd6' } });
-      const submitButton = screen.getByRole('button', { name: '授权进入工作台' });
-      fireEvent.click(submitButton);
-      fireEvent.click(submitButton);
-
-      expect(login).toHaveBeenCalledTimes(1);
-      expect(submitButton).toBeDisabled();
-
-      unmount();
-
-      resolveLogin({ success: true });
-      await Promise.resolve();
-
-      expect(navigate).not.toHaveBeenCalled();
-      expect(consoleErrorSpy).not.toHaveBeenCalled();
-    } finally {
-      consoleErrorSpy.mockRestore();
-    }
+    expect(screen.getByText('账号尚未获准使用')).toBeInTheDocument();
+    expect(screen.getByText('blocked@gmail.com')).toBeInTheDocument();
   });
 });

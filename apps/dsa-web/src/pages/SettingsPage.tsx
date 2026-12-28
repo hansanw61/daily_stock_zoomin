@@ -18,8 +18,6 @@ import { systemConfigApi } from '../api/systemConfig';
 import { ApiErrorAlert, Button, ConfirmDialog, EmptyState, InlineAlert } from '../components/common';
 import {
   AgentBackendStatusPanel,
-  AuthSettingsCard,
-  ChangePasswordCard,
   GenerationBackendStatusPanel,
   IntelligentImport,
   LLMChannelEditor,
@@ -164,6 +162,7 @@ const SCHEDULER_SETTING_KEYS = new Set([
 ]);
 const SYSTEM_HIDDEN_KEYS = new Set([
   'ADMIN_AUTH_ENABLED',
+  'GOOGLE_AUTH_ENABLED',
   ...SCHEDULER_SETTING_KEYS,
 ]);
 const BASE_HIDDEN_KEYS = new Set([
@@ -792,7 +791,7 @@ const SchedulerSettingsCard: React.FC<SchedulerSettingsCardProps> = ({
 };
 
 const SettingsPage: React.FC = () => {
-  const { authEnabled, passwordChangeable } = useAuth();
+  const { authEnabled } = useAuth();
   const location = useLocation();
   const { language: uiLanguage, t } = useUiLanguage();
   const [envBackupActionError, setEnvBackupActionError] = useState<ParsedApiError | null>(null);
@@ -1758,7 +1757,6 @@ const SettingsPage: React.FC = () => {
                 ) : null}
               </SettingsSectionCard>
             ) : null}
-            {!trimmedSearchQuery && activeCategory === 'system' ? <AuthSettingsCard /> : null}
             {activeCategory === 'system' || schedulerOverrideFromUi !== null ? (
               <div hidden={Boolean(trimmedSearchQuery) || activeCategory !== 'system'}>
               <SchedulerSettingsCard
@@ -1983,9 +1981,6 @@ const SettingsPage: React.FC = () => {
                 />
               </SettingsSectionCard>
               </div>
-            ) : null}
-            {!trimmedSearchQuery && activeCategory === 'system' && passwordChangeable ? (
-              <ChangePasswordCard />
             ) : null}
             {!trimmedSearchQuery && activeCategory === 'notification' ? (
               <SettingsPanelErrorBoundary

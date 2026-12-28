@@ -12,6 +12,7 @@ API v1 路由聚合
 from fastapi import APIRouter
 
 from api.v1.endpoints import (
+    admin_accounts,
     agent,
     alerts,
     screening,
@@ -38,6 +39,12 @@ router.include_router(
     auth.router,
     prefix="/auth",
     tags=["Auth"]
+)
+
+router.include_router(
+    admin_accounts.router,
+    prefix="/admin",
+    tags=["AdminAccounts"]
 )
 
 router.include_router(

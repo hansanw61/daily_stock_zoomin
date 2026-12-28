@@ -14,6 +14,7 @@ A股自选股智能分析系统 - 异步任务队列
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import copy
 import logging
 import threading
@@ -523,7 +524,9 @@ class AnalysisTaskQueue:
                 self._analyzing_stocks[dedupe_key] = task_id
 
                 try:
+                    task_ctx = contextvars.copy_context()
                     future = self.executor.submit(
+                        task_ctx.run,
                         self._execute_task,
                         task_id,
                         stock_code,
@@ -587,7 +590,8 @@ class AnalysisTaskQueue:
                 raise ValueError(f"任务 ID 已存在: {task_id}")
             self._tasks[task_id] = task_info
             try:
-                future = self.executor.submit(self._execute_background_task, task_id, run_task)
+                task_ctx = contextvars.copy_context()
+                future = self.executor.submit(task_ctx.run, self._execute_background_task, task_id, run_task)
             except Exception:
                 del self._tasks[task_id]
                 raise

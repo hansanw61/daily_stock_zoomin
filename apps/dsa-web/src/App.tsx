@@ -28,12 +28,21 @@ const PortfolioPage = lazy(() => import('./pages/PortfolioPage'));
 const DecisionSignalsPage = lazy(() => import('./pages/DecisionSignalsPage'));
 const AlertsPage = lazy(() => import('./pages/AlertsPage'));
 const TokenUsagePage = lazy(() => import('./pages/TokenUsagePage'));
+const AdminAccountsPage = lazy(() => import('./pages/AdminAccountsPage'));
 const StockScreeningPage = lazy(() => import('./pages/StockScreeningPage'));
 const DataCenterPage = lazy(() => import('./pages/DataCenterPage'));
 
+const AdminOnlyRoute: React.FC<{ children: React.ReactElement }> = ({ children }) => {
+  const { authEnabled, isAdmin } = useAuth();
+  if (authEnabled && !isAdmin) {
+    return <Navigate to="/" replace />;
+  }
+  return children;
+};
+
 const AppContent: React.FC = () => {
   const location = useLocation();
-  const { authEnabled, loggedIn, isLoading, loadError, refreshStatus } = useAuth();
+  const { authEnabled, loggedIn, isApproved, isLoading, loadError, refreshStatus } = useAuth();
   const { t } = useUiLanguage();
 
   useEffect(() => {
@@ -61,7 +70,7 @@ const AppContent: React.FC = () => {
     );
   }
 
-  if (authEnabled && !loggedIn) {
+  if (authEnabled && (!loggedIn || !isApproved)) {
     if (location.pathname === '/login') {
       return (
         <StandaloneRouteBoundary>
@@ -74,8 +83,6 @@ const AppContent: React.FC = () => {
   }
 
   if (location.pathname === '/login') {
-    // Auth refresh may render this boundary before LoginPage's submit resolves.
-    // Both paths must choose the same validated destination.
     const redirect = resolveLoginRedirect(new URLSearchParams(location.search).get('redirect'));
     return <Navigate to={redirect} replace />;
   }
@@ -96,18 +103,27 @@ const routeChildren = [
   { path: '/data', element: <DataCenterPage /> },
   { path: '/backtest', element: <BacktestPage /> },
   { path: '/alerts', element: <AlertsPage /> },
-  { path: '/usage', element: <TokenUsagePage /> },
+  {
+    path: '/usage',
+    element: (
+      <AdminOnlyRoute>
+        <TokenUsagePage />
+      </AdminOnlyRoute>
+    ),
+  },
+  {
+    path: '/admin/accounts',
+    element: (
+      <AdminOnlyRoute>
+        <AdminAccountsPage />
+      </AdminOnlyRoute>
+    ),
+  },
   { path: '/settings', element: <SettingsPage /> },
   { path: '*', element: <NotFoundPage /> },
 ];
 
 const App: React.FC = () => {
-  // Construct the data router lazily on first mount. `createBrowserRouter`
-  // reads `window.location` at construction time, so for it to honour the
-  // current URL (especially under tests that `window.history.pushState(...)`
-  // before rendering, and to react when navigating the same module instance
-  // across different entry URLs) it must be built inside the React tree, not
-  // at module import time.
   const router = useMemo(
     () =>
       createBrowserRouter([
@@ -116,7 +132,7 @@ const App: React.FC = () => {
           children: routeChildren,
         },
       ]),
-    [],
+    []
   );
 
   return (

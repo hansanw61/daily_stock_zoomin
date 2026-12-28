@@ -7,6 +7,15 @@ import { CommandPalette } from '../CommandPalette';
 
 let mockStockIndex: StockIndexItem[] = [];
 
+vi.mock('../../../contexts/AuthContext', () => ({
+  useAuth: () => ({
+    authEnabled: false,
+    isAdmin: false,
+    loggedIn: false,
+    user: null,
+  }),
+}));
+
 vi.mock('../../../hooks/useStockIndex', () => ({
   useStockIndex: () => ({
     index: mockStockIndex,

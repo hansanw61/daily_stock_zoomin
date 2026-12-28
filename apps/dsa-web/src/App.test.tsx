@@ -79,14 +79,17 @@ vi.mock('./pages/LoginPage', () => ({
 function makeAuthState(overrides: Partial<AuthState> = {}): AuthState {
   return {
     authEnabled: false,
+    googleConfigured: true,
     loggedIn: false,
-    passwordSet: false,
-    passwordChangeable: false,
-    setupState: 'no_password',
+    user: null,
+    isAdmin: false,
+    isApproved: false,
+    isPending: false,
+    isRejectedOrDisabled: false,
     isLoading: false,
     loadError: null,
-    login: vi.fn().mockResolvedValue({ success: true }),
-    changePassword: vi.fn().mockResolvedValue({ success: true }),
+    startGoogleLogin: vi.fn(),
+    submitAccessRequest: vi.fn().mockResolvedValue({ success: true }),
     logout: vi.fn().mockResolvedValue(undefined),
     refreshStatus: vi.fn().mockResolvedValue(undefined),
     ...overrides,
@@ -114,7 +117,6 @@ describe('App routing behavior', () => {
     vi.mocked(AuthContext.useAuth).mockReturnValue(makeAuthState({
       authEnabled: true,
       loggedIn: false,
-      setupState: 'enabled',
     }));
     window.history.pushState({}, '', '/portfolio');
 
@@ -140,7 +142,6 @@ describe('App routing behavior', () => {
     vi.mocked(AuthContext.useAuth).mockReturnValue(makeAuthState({
       authEnabled: true,
       loggedIn: false,
-      setupState: 'enabled',
     }));
     const destination = '/settings?category=system#desktop-version-info';
     window.history.pushState({}, '', destination);
@@ -157,7 +158,16 @@ describe('App routing behavior', () => {
     vi.mocked(AuthContext.useAuth).mockReturnValue(makeAuthState({
       authEnabled: true,
       loggedIn: true,
-      setupState: 'enabled',
+      isApproved: true,
+      isAdmin: true,
+      user: {
+        email: 'hans.anw61@gmail.com',
+        name: 'Hans',
+        role: 'admin',
+        status: 'approved',
+        note: '',
+        updatedAt: '',
+      },
     }));
     const destination = '/settings?category=system#desktop-version-info';
     window.history.pushState({}, '', `/login?redirect=${encodeURIComponent(destination)}`);
@@ -183,7 +193,16 @@ describe('App routing behavior', () => {
     vi.mocked(AuthContext.useAuth).mockReturnValue(makeAuthState({
       authEnabled: true,
       loggedIn: true,
-      setupState: 'enabled',
+      isApproved: true,
+      isAdmin: true,
+      user: {
+        email: 'hans.anw61@gmail.com',
+        name: 'Hans',
+        role: 'admin',
+        status: 'approved',
+        note: '',
+        updatedAt: '',
+      },
     }));
     const origin = window.location.origin;
     window.history.pushState({}, '', `/login?redirect=${encodeURIComponent(destination)}`);
@@ -228,7 +247,16 @@ describe('App routing behavior', () => {
     vi.mocked(AuthContext.useAuth).mockReturnValue(makeAuthState({
       authEnabled: true,
       loggedIn: true,
-      setupState: 'enabled',
+      isApproved: true,
+      isAdmin: true,
+      user: {
+        email: 'hans.anw61@gmail.com',
+        name: 'Hans',
+        role: 'admin',
+        status: 'approved',
+        note: '',
+        updatedAt: '',
+      },
     }));
     window.history.pushState({}, '', '/login');
 

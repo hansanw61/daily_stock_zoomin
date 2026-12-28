@@ -1106,8 +1106,10 @@ def derive_default_litellm_fallback_models(
         ]
 
     fallback_raw = (gemini_model_fallback or "").strip()
-    if not blocks_legacy_fallback and primary.startswith("gemini/") and fallback_raw:
-        return [f"gemini/{fallback_raw}" if "/" not in fallback_raw else fallback_raw]
+    if not blocks_legacy_fallback and fallback_raw:
+        for prefix in ("gemini/", "vertex_ai/", "vertex_ai_beta/"):
+            if primary.startswith(prefix):
+                return [f"{prefix}{fallback_raw}" if "/" not in fallback_raw else fallback_raw]
     return []
 
 
@@ -2140,6 +2142,8 @@ class Config:
                         _openai_model_name,
                         openai_base_url,
                     )
+                elif os.getenv('VERTEXAI_PROJECT', '').strip() or os.getenv('VERTEXAI_API_KEY', '').strip():
+                    litellm_model = 'vertex_ai/gemini-4-helium'
 
             if not litellm_fallback_models and not litellm_fallback_models_explicit:
                 # Backward compat: use gemini_model_fallback when primary is gemini

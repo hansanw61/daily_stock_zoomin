@@ -14,12 +14,18 @@ const apiClient = axios.create({
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
-      const path = window.location.pathname + window.location.search + window.location.hash;
-      if (!path.startsWith('/login')) {
-        const redirect = encodeURIComponent(path);
-        window.location.assign(`/login?redirect=${redirect}`);
-      }
+    const status = error.response?.status;
+    const errorCode = error.response?.data?.error;
+    const path = window.location.pathname + window.location.search + window.location.hash;
+    if (status === 401 && !path.startsWith('/login')) {
+      const redirect = encodeURIComponent(path);
+      window.location.assign(`/login?redirect=${redirect}`);
+    } else if (
+      status === 403 &&
+      (errorCode === 'pending_approval' || errorCode === 'account_disabled') &&
+      !path.startsWith('/login')
+    ) {
+      window.location.assign('/login');
     }
     attachParsedApiError(error);
     return Promise.reject(error);

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -12,10 +14,17 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
-from tw_strategy_app.ai_interpreter import get_llm_status, interpret_with_llm
+from tw_strategy_app.ai_interpreter import (
+    AiCallOptions,
+    discover_local_models,
+    get_llm_status,
+    interpret_with_llm,
+    list_ai_providers_status,
+)
 from tw_strategy_app.config import (
     TwStrategySettings,
     load_settings,
+    normalize_ai_provider,
     normalize_provider,
     resolve_sqlite_db_path,
 )
@@ -47,6 +56,9 @@ class AnalyzeRequest(BaseModel):
     auto_add_env: Optional[bool] = Field(default=None)
 
 
+AI_CACHE_TTL_SECONDS = 12 * 60 * 60
+
+
 class AIAnalyzeRequest(BaseModel):
     code: str = Field(..., min_length=1, max_length=30)
     market_hint: str = Field(default="AUTO", max_length=8)
@@ -55,6 +67,31 @@ class AIAnalyzeRequest(BaseModel):
     days: Optional[int] = Field(default=None, ge=30, le=1000)
     include_institutional: bool = Field(default=True)
     institutional_days: Optional[int] = Field(default=None, ge=1, le=20)
+    ai_provider: Optional[str] = Field(default=None, max_length=32)
+    ai_model: Optional[str] = Field(default=None, max_length=120)
+    local_base_url: Optional[str] = Field(default=None, max_length=256)
+    vertex_project: Optional[str] = Field(default=None, max_length=128)
+    vertex_location: Optional[str] = Field(default=None, max_length=64)
+    force_refresh: bool = Field(default=False)
+
+
+def _build_ai_cache_key(
+    *,
+    code: str,
+    strategies: List[str],
+    ai_provider: str,
+    ai_model: str,
+    include_institutional: bool,
+) -> str:
+    payload = {
+        "code": str(code or "").strip().upper(),
+        "strategies": sorted({str(s).strip() for s in strategies if str(s).strip()}),
+        "ai_provider": str(ai_provider or "auto").strip().lower(),
+        "ai_model": str(ai_model or "").strip(),
+        "include_institutional": bool(include_institutional),
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _is_ascii_only(text: str) -> bool:
@@ -113,6 +150,8 @@ def create_app(
     watchlist_sync: Optional[TwWatchlistEnvSync] = None,
     stock_directory: Optional[TwStockDirectory] = None,
     llm_caller: Optional[Callable[..., Any]] = None,
+    llm_transport: Optional[Any] = None,
+    local_http_client: Optional[Any] = None,
 ) -> FastAPI:
     """Create the standalone Taiwan Stock Strategy FastAPI application."""
     cfg = settings if settings is not None else load_settings()
@@ -126,6 +165,8 @@ def create_app(
     app.state.watchlist_sync = wl_sync
     app.state.stock_directory = directory
     app.state.llm_caller = llm_caller
+    app.state.llm_transport = llm_transport
+    app.state.local_http_client = local_http_client
 
     def _enrich_stock_name(bundle: Any) -> None:
         cur_name = str(getattr(bundle, "stock_name", "") or "").strip()
@@ -194,8 +235,8 @@ def create_app(
 
     @app.get("/api/health")
     async def health() -> Dict[str, Any]:
-        llm_ok, llm_model = await run_in_threadpool(get_llm_status)
-        if app.state.llm_caller is not None:
+        llm_ok, llm_model = await run_in_threadpool(get_llm_status, app.state.settings)
+        if app.state.llm_caller is not None or app.state.llm_transport is not None:
             llm_ok = True
             llm_model = llm_model or "injected"
         db_exists = False
@@ -212,6 +253,30 @@ def create_app(
             "llm_model": llm_model,
             "db_path_exists": db_exists,
         }
+
+    @app.get("/api/llm/providers")
+    async def get_llm_providers() -> Dict[str, Any]:
+        data = await run_in_threadpool(list_ai_providers_status, app.state.settings)
+        if app.state.llm_caller is not None:
+            for item in data["providers"]:
+                if item["id"] == "auto":
+                    item["configured"] = True
+                    item["status_hint"] = "已注入測試用 LLM caller"
+        return data
+
+    @app.get("/api/llm/local-models")
+    async def get_local_models(
+        base_url: Optional[str] = Query(default=None, max_length=256),
+    ) -> Dict[str, Any]:
+        eff_url = (base_url or "").strip() or app.state.settings.local_base_url
+        try:
+            return await run_in_threadpool(
+                discover_local_models,
+                eff_url,
+                http_client=app.state.local_http_client,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/settings")
     async def get_settings() -> Dict[str, Any]:
@@ -357,6 +422,40 @@ def create_app(
     async def analyze_ai(payload: AIAnalyzeRequest) -> Dict[str, Any]:
         def _run() -> Dict[str, Any]:
             eff_provider = normalize_provider(payload.provider, default=app.state.settings.provider)
+            eff_ai_provider = normalize_ai_provider(
+                payload.ai_provider,
+                default=app.state.settings.ai_provider,
+            )
+            eff_ai_model = (payload.ai_model or "").strip() or app.state.settings.ai_model
+            ai_opts = AiCallOptions(
+                provider=eff_ai_provider,
+                model=eff_ai_model,
+                vertex_project=(payload.vertex_project or "").strip() or app.state.settings.vertex_project,
+                vertex_location=(payload.vertex_location or "").strip() or app.state.settings.vertex_location,
+                local_base_url=(payload.local_base_url or "").strip() or app.state.settings.local_base_url,
+                temperature=app.state.settings.ai_temperature,
+                max_output_tokens=app.state.settings.ai_max_output_tokens,
+            )
+            shared_cache = getattr(app.state.market_store, "_shared_cache", None)
+            res = app.state.stock_directory.resolve_or_suggest(
+                payload.code, market_hint=payload.market_hint, limit=8
+            )
+            if res["status"] in ("ambiguous", "not_found"):
+                raise _build_symbol_404(payload.code, res["status"], res["suggestions"])
+
+            if not payload.force_refresh and shared_cache is not None and res["status"] == "resolved":
+                for cand in res.get("candidates") or []:
+                    cache_key = _build_ai_cache_key(
+                        code=cand,
+                        strategies=payload.strategies,
+                        ai_provider=eff_ai_provider,
+                        ai_model=eff_ai_model,
+                        include_institutional=payload.include_institutional,
+                    )
+                    cached = shared_cache.get_ai_result(cache_key, ttl_seconds=AI_CACHE_TTL_SECONDS)
+                    if cached is not None:
+                        return cached
+
             bundle = _resolve_and_load_bundle(
                 payload.code,
                 market_hint=payload.market_hint,
@@ -367,13 +466,38 @@ def create_app(
                 force_refresh=False,
                 cache_only=False,
             )
+            cache_key = _build_ai_cache_key(
+                code=bundle.code,
+                strategies=payload.strategies,
+                ai_provider=eff_ai_provider,
+                ai_model=eff_ai_model,
+                include_institutional=payload.include_institutional,
+            )
+            if not payload.force_refresh and shared_cache is not None:
+                cached = shared_cache.get_ai_result(cache_key, ttl_seconds=AI_CACHE_TTL_SECONDS)
+                if cached is not None:
+                    return cached
+
             evaluation = evaluate_strategies(bundle.df, bundle.code, selected_ids=payload.strategies)
-            return interpret_with_llm(
+            result = interpret_with_llm(
                 bundle,
                 evaluation,
                 payload.strategies,
+                options=ai_opts,
+                settings=app.state.settings,
                 llm_caller=app.state.llm_caller,
+                transport=app.state.llm_transport,
             )
+            created_at = ""
+            if shared_cache is not None:
+                try:
+                    created_at = shared_cache.save_ai_result(cache_key, bundle.code, result)
+                except Exception as exc:
+                    logger.warning("[tw-app] Failed to persist AI cache for %s: %s", bundle.code, exc)
+            result["cache_hit"] = False
+            result["cached_at"] = created_at
+            result["cache_ttl_seconds"] = AI_CACHE_TTL_SECONDS
+            return result
 
         try:
             return await run_in_threadpool(_run)

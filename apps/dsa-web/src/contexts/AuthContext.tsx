@@ -1,66 +1,37 @@
 import type React from 'react';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import {
-  createLocalizedParsedApiError,
-  createParsedApiError,
-  getParsedApiError,
-  localizeParsedApiError,
-  type ParsedApiError,
-} from '../api/error';
-import { authApi } from '../api/auth';
+import { getParsedApiError, type ParsedApiError } from '../api/error';
+import { authApi, type AuthUser } from '../api/auth';
 import { useStockPoolStore } from '../stores';
 
 type AuthContextValue = {
   authEnabled: boolean;
+  googleConfigured: boolean;
   loggedIn: boolean;
-  passwordSet: boolean;
-  passwordChangeable: boolean;
-  setupState: 'enabled' | 'password_retained' | 'no_password';
+  user: AuthUser | null;
+  isAdmin: boolean;
+  isApproved: boolean;
+  isPending: boolean;
+  isRejectedOrDisabled: boolean;
   isLoading: boolean;
   loadError: ParsedApiError | null;
-  login: (password: string, passwordConfirm?: string) => Promise<{ success: boolean; error?: ParsedApiError }>;
-  changePassword: (
-    currentPassword: string,
-    newPassword: string,
-    newPasswordConfirm: string
-  ) => Promise<{ success: boolean; error?: ParsedApiError }>;
+  startGoogleLogin: (redirect?: string) => void;
+  submitAccessRequest: (note: string) => Promise<{ success: boolean; error?: ParsedApiError }>;
   logout: () => Promise<void>;
   refreshStatus: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-function extractLoginError(err: unknown): ParsedApiError {
-  const parsed = getParsedApiError(err);
-  if (parsed.status === 429) {
-    return createLocalizedParsedApiError((language) => {
-      const localized = localizeParsedApiError(parsed, language);
-      const isEnglish = language === 'en';
-      return createParsedApiError({
-        title: isEnglish ? 'Too many login attempts' : '登录尝试过于频繁',
-        message: isEnglish ? 'Too many attempts. Please try again later.' : '尝试次数过多，请稍后再试。',
-        rawMessage: localized.rawMessage,
-        status: localized.status,
-        category: localized.category,
-      });
-    });
-  }
-  return parsed;
-}
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authEnabled, setAuthEnabled] = useState(false);
+  const [googleConfigured, setGoogleConfigured] = useState(false);
   const [loggedIn, setLoggedIn] = useState(false);
-  const [passwordSet, setPasswordSet] = useState(false);
-  const [passwordChangeable, setPasswordChangeable] = useState(false);
-  const [setupState, setSetupState] = useState<'enabled' | 'password_retained' | 'no_password'>('no_password');
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<ParsedApiError | null>(null);
   const mountedRef = useRef(true);
   const statusRequestIdRef = useRef(0);
-  const loginPromiseRef = useRef<Promise<{ success: boolean; error?: ParsedApiError }> | null>(null);
-  const loginCredentialsKeyRef = useRef<string | null>(null);
-  const loginRequestIdRef = useRef(0);
   const logoutPromiseRef = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
@@ -68,7 +39,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       mountedRef.current = false;
       statusRequestIdRef.current += 1;
-      loginRequestIdRef.current += 1;
     };
   }, []);
 
@@ -82,21 +52,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const status = await authApi.getStatus();
       if (!isLatestRequest()) return;
       setAuthEnabled(status.authEnabled);
+      setGoogleConfigured(status.googleConfigured ?? false);
       setLoggedIn(status.loggedIn);
-      setPasswordSet(status.passwordSet ?? false);
-      setPasswordChangeable(status.passwordChangeable ?? false);
-      setSetupState(status.setupState);
-      if (status.authEnabled && !status.loggedIn) {
+      setUser(status.user ?? null);
+      const isUserApproved = status.loggedIn && status.user?.status === 'approved';
+      if (status.authEnabled && !isUserApproved) {
         useStockPoolStore.getState().resetDashboardState();
       }
     } catch (err) {
       if (!isLatestRequest()) return;
       setLoadError(getParsedApiError(err));
       setAuthEnabled(false);
+      setGoogleConfigured(false);
       setLoggedIn(false);
-      setPasswordSet(false);
-      setPasswordChangeable(false);
-      setSetupState('no_password');
+      setUser(null);
       useStockPoolStore.getState().resetDashboardState();
     } finally {
       if (isLatestRequest()) {
@@ -109,47 +78,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void fetchStatus();
   }, [fetchStatus]);
 
-  const login = useCallback(
-    async (
-      password: string,
-      passwordConfirm?: string
-    ): Promise<{ success: boolean; error?: ParsedApiError }> => {
-      const credentialsKey = JSON.stringify([password, passwordConfirm ?? null]);
-      if (loginPromiseRef.current && loginCredentialsKeyRef.current === credentialsKey) {
-        return loginPromiseRef.current;
-      }
-      const requestId = ++loginRequestIdRef.current;
-      const pending = (async () => {
-        try {
-          await authApi.login(password, passwordConfirm);
-          if (mountedRef.current) {
-            await fetchStatus();
-          }
-          return { success: true };
-        } catch (err: unknown) {
-          return { success: false, error: extractLoginError(err) };
-        } finally {
-          if (loginRequestIdRef.current === requestId) {
-            loginPromiseRef.current = null;
-            loginCredentialsKeyRef.current = null;
-          }
-        }
-      })();
-      loginPromiseRef.current = pending;
-      loginCredentialsKeyRef.current = credentialsKey;
-      return pending;
-    },
-    [fetchStatus]
-  );
+  const startGoogleLogin = useCallback((redirect = '/') => {
+    const url = authApi.getGoogleLoginUrl(redirect);
+    window.location.assign(url);
+  }, []);
 
-  const changePassword = useCallback(
-    async (
-      currentPassword: string,
-      newPassword: string,
-      newPasswordConfirm: string
-    ): Promise<{ success: boolean; error?: ParsedApiError }> => {
+  const submitAccessRequest = useCallback(
+    async (note: string): Promise<{ success: boolean; error?: ParsedApiError }> => {
       try {
-        await authApi.changePassword(currentPassword, newPassword, newPasswordConfirm);
+        const result = await authApi.submitAccessRequest(note);
+        if (mountedRef.current && result?.user) {
+          setUser(result.user);
+        }
         return { success: true };
       } catch (err: unknown) {
         return { success: false, error: getParsedApiError(err) };
@@ -186,18 +126,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return pending;
   }, [fetchStatus]);
 
+  const isApproved = loggedIn && user?.status === 'approved';
+  const isAdmin = isApproved && user?.role === 'admin';
+  const isPending = loggedIn && user?.status === 'pending';
+  const isRejectedOrDisabled =
+    loggedIn && (user?.status === 'rejected' || user?.status === 'disabled');
+
   return (
     <AuthContext.Provider
       value={{
         authEnabled,
+        googleConfigured,
         loggedIn,
-        passwordSet,
-        passwordChangeable,
-        setupState,
+        user,
+        isAdmin,
+        isApproved,
+        isPending,
+        isRejectedOrDisabled,
         isLoading,
         loadError,
-        login,
-        changePassword,
+        startGoogleLogin,
+        submitAccessRequest,
         logout,
         refreshStatus: fetchStatus,
       }}

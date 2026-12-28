@@ -9,6 +9,9 @@ import { Shell } from '../Shell';
 vi.mock('../../../contexts/AuthContext', () => ({
   useAuth: () => ({
     authEnabled: false,
+    isAdmin: false,
+    loggedIn: false,
+    user: null,
     logout: vi.fn().mockResolvedValue(undefined),
   }),
 }));

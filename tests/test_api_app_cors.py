@@ -36,7 +36,7 @@ class AppCorsConfigTestCase(unittest.TestCase):
 
         warning.assert_called_once()
         self.assertIn("CORS_ALLOW_ALL=true", warning.call_args.args[0])
-        self.assertIn("ADMIN_AUTH_ENABLED is false", warning.call_args.args[0])
+        self.assertIn("GOOGLE_AUTH_ENABLED is false", warning.call_args.args[0])
 
     def test_allow_all_does_not_warn_when_auth_is_enabled(self):
         with patch.dict(os.environ, {"CORS_ALLOW_ALL": "true"}, clear=False), \

@@ -1,148 +1,79 @@
 # -*- coding: utf-8 -*-
-"""Authentication endpoints for Web admin login."""
+"""Google OAuth 2.0 authentication endpoints and access-request workflow."""
 
 from __future__ import annotations
 
 import logging
-import os
+from urllib.parse import urlencode
 
+import httpx
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from api.deps import get_system_config_service
+from src.account_store import get_account_store
 from src.auth import (
     COOKIE_NAME,
-    SESSION_MAX_AGE_HOURS_DEFAULT,
-    change_password,
-    check_rate_limit,
-    clear_rate_limit,
+    OAUTH_STATE_COOKIE_NAME,
+    OAUTH_STATE_MAX_AGE_SEC,
+    create_oauth_state,
     create_session,
-    get_client_ip,
-    has_stored_password,
+    get_google_oauth_config,
+    get_session_max_age_hours,
     is_auth_enabled,
-    is_password_changeable,
-    is_password_set,
-    record_login_failure,
-    refresh_auth_state,
-    rotate_session_secret,
-    set_initial_password,
-    verify_password,
-    verify_stored_password,
-    verify_session,
+    is_google_oauth_configured,
+    parse_session,
+    sanitize_redirect_path,
+    verify_oauth_state,
 )
-from src.config import Config, setup_env
-from src.core.config_manager import ConfigManager
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-
-class LoginRequest(BaseModel):
-    """Login request body. For first-time setup use password + password_confirm."""
-
-    model_config = {"populate_by_name": True}
-
-    password: str = Field(default="", description="Admin password")
-    password_confirm: str | None = Field(default=None, alias="passwordConfirm", description="Confirm (first-time)")
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
 
 
-class ChangePasswordRequest(BaseModel):
-    """Change password request body."""
+class AccessRequestNoteBody(BaseModel):
+    """Request body for submitting or updating an access-request note."""
 
-    model_config = {"populate_by_name": True}
-
-    current_password: str = Field(default="", alias="currentPassword")
-    new_password: str = Field(default="", alias="newPassword")
-    new_password_confirm: str = Field(default="", alias="newPasswordConfirm")
+    note: str = Field(default="", max_length=300, description="Optional reason or note for admin review")
 
 
-class AuthSettingsRequest(BaseModel):
-    """Update auth enablement and initial password settings."""
-
-    model_config = {"populate_by_name": True}
-
-    auth_enabled: bool = Field(alias="authEnabled")
-    password: str = Field(default="")
-    password_confirm: str | None = Field(default=None, alias="passwordConfirm")
-    current_password: str = Field(default="", alias="currentPassword")
-
-
-def _cookie_params(request: Request) -> dict:
-    """Build cookie params including Secure based on request."""
-    secure = False
-    if os.getenv("TRUST_X_FORWARDED_FOR", "false").lower() == "true":
-        proto = request.headers.get("X-Forwarded-Proto", "").lower()
-        secure = proto == "https"
-    else:
-        # Check URL scheme when not behind proxy
-        secure = request.url.scheme == "https"
-
-    try:
-        max_age_hours = int(os.getenv("ADMIN_SESSION_MAX_AGE_HOURS", str(SESSION_MAX_AGE_HOURS_DEFAULT)))
-    except ValueError:
-        max_age_hours = SESSION_MAX_AGE_HOURS_DEFAULT
-    max_age = max_age_hours * 3600
-
+def _cookie_params(request: Request, max_age: int | None = None) -> dict:
+    """Build cookie attributes honoring reverse-proxy HTTPS headers (e.g. Cloud Run)."""
+    forwarded_proto = (request.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+    oauth_cfg = get_google_oauth_config()
+    secure = (
+        forwarded_proto == "https"
+        or request.url.scheme == "https"
+        or (oauth_cfg.get("redirect_uri") or "").lower().startswith("https://")
+    )
+    resolved_max_age = max_age if max_age is not None else get_session_max_age_hours() * 3600
     return {
         "httponly": True,
         "samesite": "lax",
         "secure": secure,
         "path": "/",
-        "max_age": max_age,
+        "max_age": resolved_max_age,
     }
 
 
-def _apply_auth_enabled(enabled: bool, request: Request | None = None) -> bool:
-    """Persist auth toggle to .env and reload runtime config."""
-    manager_applied = False
-    if request is not None:
-        try:
-            service = get_system_config_service(request)
-            service.apply_simple_updates(
-                updates=[("ADMIN_AUTH_ENABLED", "true" if enabled else "false")],
-                mask_token="******",
-            )
-            manager_applied = True
-        except Exception as exc:
-            logger.warning(
-                "Failed to apply auth toggle via shared SystemConfigService, falling back: %s",
-                exc,
-                exc_info=True,
-            )
-            manager_applied = False
-
-    if not manager_applied:
-        try:
-            manager = ConfigManager()
-            manager.apply_updates(
-                updates=[("ADMIN_AUTH_ENABLED", "true" if enabled else "false")],
-                sensitive_keys=set(),
-                mask_token="******",
-            )
-            manager_applied = True
-        except Exception as exc:
-            logger.error("Failed to apply auth toggle via ConfigManager: %s", exc, exc_info=True)
-            manager_applied = False
-
-    if not manager_applied:
-        return False
-
-    Config.capture_bootstrap_process_env()
-    Config.reset_instance(preserve_bootstrap_process_env=True)
-    setup_env(override=True)
-    refresh_auth_state()
-    return True
-
-
-def _password_set_for_response(auth_enabled: bool) -> bool:
-    """Avoid exposing stored-password state when auth is disabled."""
-    return is_password_set() if auth_enabled else False
+def _resolve_redirect_uri(request: Request) -> str:
+    cfg = get_google_oauth_config()
+    configured = (cfg.get("redirect_uri") or "").strip()
+    if configured:
+        return configured
+    forwarded_proto = (request.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+    proto = forwarded_proto or request.url.scheme or "http"
+    forwarded_host = (request.headers.get("X-Forwarded-Host") or "").split(",")[0].strip()
+    host = forwarded_host or request.headers.get("host") or "localhost:8000"
+    return f"{proto}://{host}/api/v1/auth/google/callback"
 
 
 def _set_session_cookie(response: Response, session_value: str, request: Request) -> None:
-    """Attach the admin session cookie to a response."""
     params = _cookie_params(request)
     response.set_cookie(
         key=COOKIE_NAME,
@@ -156,328 +87,244 @@ def _set_session_cookie(response: Response, session_value: str, request: Request
 
 
 def _get_auth_status_dict(request: Request | None = None) -> dict:
-    """Helper to build consistent auth status response body."""
+    """Build consistent auth status payload for frontend bootstrap."""
     auth_enabled = is_auth_enabled()
-    logged_in = False
-    if auth_enabled and request:
-        cookie_val = request.cookies.get(COOKIE_NAME)
-        logged_in = verify_session(cookie_val) if cookie_val else False
+    google_configured = is_google_oauth_configured()
 
-    # setupState determination:
-    # - enabled: auth is active
-    # - password_retained: auth disabled but password exists
-    # - no_password: auth disabled and no password exists
-    if auth_enabled:
-        setup_state = "enabled"
-    elif has_stored_password():
-        setup_state = "password_retained"
+    if not auth_enabled or request is None:
+        return {
+            "authEnabled": auth_enabled,
+            "googleConfigured": google_configured,
+            "loggedIn": False,
+            "user": None,
+        }
+
+    cookie_val = request.cookies.get(COOKIE_NAME)
+    session_data = parse_session(cookie_val) if cookie_val else None
+    if session_data is None:
+        return {
+            "authEnabled": True,
+            "googleConfigured": google_configured,
+            "loggedIn": False,
+            "user": None,
+        }
+
+    account = get_account_store().get_account(session_data["email"])
+    if account is None:
+        user_payload = {
+            "email": session_data["email"],
+            "name": session_data.get("name", ""),
+            "role": "user",
+            "status": "disabled",
+            "note": "",
+            "updatedAt": "",
+        }
     else:
-        setup_state = "no_password"
+        user_payload = account.to_dict()
 
     return {
-        "authEnabled": auth_enabled,
-        "loggedIn": logged_in,
-        "passwordSet": _password_set_for_response(auth_enabled),
-        "passwordChangeable": is_password_changeable() if auth_enabled else False,
-        "setupState": setup_state,
+        "authEnabled": True,
+        "googleConfigured": google_configured,
+        "loggedIn": True,
+        "user": user_payload,
     }
 
 
 @router.get(
     "/status",
     summary="Get auth status",
-    description="Returns whether auth is enabled and if the current request is logged in.",
+    description="Returns whether Google OAuth auth is enabled and the current user's live approval status.",
 )
 async def auth_status(request: Request):
-    """Return authEnabled, loggedIn, passwordSet, passwordChangeable, setupState without requiring auth."""
+    """Return authEnabled, googleConfigured, loggedIn, and live user profile."""
     return _get_auth_status_dict(request)
 
 
-@router.post(
-    "/settings",
-    summary="Update auth settings",
-    description=(
-        "Enable or disable password login. "
-        "When enabling without an existing password, password + passwordConfirm are required. "
-        "When re-enabling with a stored password, currentPassword is required. "
-        "When disabling auth (authEnabled=false) while auth is currently enabled, "
-        "currentPassword is required to re-authenticate the admin — a valid session cookie "
-        "alone is NOT enough for this high-risk action (CSRF / session-hijacking hardening "
-        "for Issue #1970)."
-    ),
+@router.get(
+    "/google/login",
+    summary="Start Google OAuth 2.0 login",
+    description="Redirects the browser to Google's consent screen with a signed CSRF state cookie.",
 )
-async def auth_update_settings(request: Request, body: AuthSettingsRequest):
-    """Manage auth enablement from the settings page."""
-    target_enabled = body.auth_enabled
-    current_enabled = is_auth_enabled()
-    stored_password_exists = has_stored_password()
+async def google_login(request: Request, redirect: str = "/"):
+    """Initiate Google OAuth 2.0 authorization code flow."""
+    if not is_google_oauth_configured():
+        return RedirectResponse(url="/login?error=oauth_not_configured", status_code=302)
 
-    password = (body.password or "").strip()
-    confirm = (body.password_confirm or "").strip()
-    current_password = (body.current_password or "").strip()
+    cfg = get_google_oauth_config()
+    safe_redirect = sanitize_redirect_path(redirect)
+    state = create_oauth_state(safe_redirect)
+    if not state:
+        return RedirectResponse(url="/login?error=session_secret_error", status_code=302)
 
-    if target_enabled:
-        if password or confirm:
-            if stored_password_exists:
-                return JSONResponse(
-                    status_code=400,
-                    content={
-                        "error": "password_already_set",
-                        "message": "已存在管理员密码，请启用认证后通过修改密码功能更新",
-                    },
-                )
-            if not password:
-                return JSONResponse(
-                    status_code=400,
-                    content={"error": "password_required", "message": "请输入要设置的管理员密码"},
-                )
-            if password != confirm:
-                return JSONResponse(
-                    status_code=400,
-                    content={"error": "password_mismatch", "message": "两次输入的密码不一致"},
-                )
-            if has_stored_password():
-                return JSONResponse(
-                    status_code=400,
-                    content={
-                        "error": "password_already_set",
-                        "message": "已存在管理员密码，请启用认证后通过修改密码功能更新",
-                    },
-                )
-            err = set_initial_password(password)
-            if err:
-                return JSONResponse(
-                    status_code=400,
-                    content={"error": "invalid_password", "message": err},
-                )
-        elif not stored_password_exists:
-            return JSONResponse(
-                status_code=400,
-                content={"error": "password_required", "message": "开启密码登录前请先设置密码"},
-            )
-        else:
-            # P1 Vulnerability Fix: Enforce current-password check independent of global cached flag
-            # We must verify they actually possess a valid admin session, otherwise an attacker
-            # could hit a race condition when auth becomes enabled mid-flight.
-            # This triggers whenever trying to enable/keep enabled an existing auth setup.
-            cookie_val = request.cookies.get(COOKIE_NAME)
-            # if target_enabled is True here, they are requesting to enable or keep auth enabled
-            is_valid_session = cookie_val and verify_session(cookie_val)
-            
-            if not is_valid_session:
-                if not current_password:
-                    return JSONResponse(
-                        status_code=400,
-                        content={"error": "current_required", "message": "重新开启认证前请输入当前密码"},
-                    )
-                ip = get_client_ip(request)
-                if not check_rate_limit(ip):
-                    return JSONResponse(
-                        status_code=429,
-                        content={
-                            "error": "rate_limited",
-                            "message": "Too many failed attempts. Please try again later.",
-                        },
-                    )
-                if not verify_stored_password(current_password):
-                    record_login_failure(ip)
-                    return JSONResponse(
-                        status_code=401,
-                        content={"error": "invalid_password", "message": "当前密码错误"},
-                    )
-                clear_rate_limit(ip)
-    else:
-        # target_enabled is False here: caller wants to disable auth.
-        # High-risk action: require current admin password re-authentication even when
-        # the request carries a cryptographically valid session cookie. A leaked session
-        # cookie must never be enough to flip the system into an unauthenticated state
-        # (CSRF / session-hijacking hardening for Issue #1970).
-        if current_enabled:
-            if not current_password:
-                return JSONResponse(
-                    status_code=400,
-                    content={"error": "current_required", "message": "关闭认证前请输入当前密码"},
-                )
-            ip = get_client_ip(request)
-            if not check_rate_limit(ip):
-                return JSONResponse(
-                    status_code=429,
-                    content={
-                        "error": "rate_limited",
-                        "message": "Too many failed attempts. Please try again later.",
-                    },
-                )
-            if not verify_stored_password(current_password):
-                record_login_failure(ip)
-                return JSONResponse(
-                    status_code=401,
-                    content={"error": "invalid_password", "message": "当前密码错误"},
-                )
-            clear_rate_limit(ip)
+    callback_uri = _resolve_redirect_uri(request)
+    query = urlencode({
+        "client_id": cfg["client_id"],
+        "redirect_uri": callback_uri,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state,
+        "prompt": "select_account",
+        "access_type": "online",
+    })
+    response = RedirectResponse(url=f"{GOOGLE_AUTH_URL}?{query}", status_code=302)
+    params = _cookie_params(request, max_age=OAUTH_STATE_MAX_AGE_SEC)
+    response.set_cookie(
+        key=OAUTH_STATE_COOKIE_NAME,
+        value=state,
+        httponly=params["httponly"],
+        samesite=params["samesite"],
+        secure=params["secure"],
+        path=params["path"],
+        max_age=params["max_age"],
+    )
+    return response
 
-    if target_enabled != current_enabled:
-        if not _apply_auth_enabled(target_enabled, request=request):
-            return JSONResponse(
-                status_code=500,
-                content={"error": "internal_error", "message": "Failed to update auth settings"},
-            )
-        if not rotate_session_secret():
-            rollback_ok = _apply_auth_enabled(current_enabled, request=request)
-            if not rollback_ok:
-                logger.error("Failed to roll back auth state after session secret rotation failure")
-            return JSONResponse(
-                status_code=500,
-                content={"error": "internal_error", "message": "Failed to rotate session secret"},
-            )
-    else:
-        if not _apply_auth_enabled(target_enabled, request=request):
-            return JSONResponse(
-                status_code=500,
-                content={"error": "internal_error", "message": "Failed to update auth settings"},
-            )
 
-    if target_enabled:
-        session_val = create_session()
-        if not session_val:
-            rollback_ok = _apply_auth_enabled(current_enabled, request=request)
-            if not rollback_ok:
-                logger.error("Failed to roll back auth state after session creation failure")
-            return JSONResponse(
-                status_code=500,
-                content={"error": "internal_error", "message": "Failed to create session"},
-            )
-        # We manually set loggedIn=True because the cookie is being set in this response
-        # and won't be visible in request.cookies until the NEXT request.
-        content = _get_auth_status_dict(request)
-        content["loggedIn"] = True
-        resp = JSONResponse(content=content)
-        _set_session_cookie(resp, session_val, request)
+async def _exchange_code_for_google_profile(code: str, cfg: dict, callback_uri: str) -> dict:
+    """Exchange OAuth authorization code for verified Google userinfo payload."""
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        token_resp = await client.post(
+            GOOGLE_TOKEN_URL,
+            data={
+                "code": code,
+                "client_id": cfg["client_id"],
+                "client_secret": cfg["client_secret"],
+                "redirect_uri": callback_uri,
+                "grant_type": "authorization_code",
+            },
+        )
+        token_resp.raise_for_status()
+        token_payload = token_resp.json()
+        access_token = str(token_payload.get("access_token") or "").strip()
+        if not access_token:
+            raise ValueError("Missing access_token in Google token response")
+
+        userinfo_resp = await client.get(
+            GOOGLE_USERINFO_URL,
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        userinfo_resp.raise_for_status()
+        return userinfo_resp.json()
+
+
+@router.get(
+    "/google/callback",
+    summary="Google OAuth 2.0 callback",
+    description="Exchanges the authorization code for Google profile info, updates the account store, and issues a session cookie.",
+)
+async def google_callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+):
+    """Complete Google OAuth 2.0 login flow."""
+    if error:
+        resp = RedirectResponse(url="/login?error=oauth_denied", status_code=302)
+        resp.delete_cookie(key=OAUTH_STATE_COOKIE_NAME, path="/")
         return resp
 
-    resp = JSONResponse(content=_get_auth_status_dict(request))
-    resp.delete_cookie(key=COOKIE_NAME, path="/")
-    return resp
+    cookie_state = request.cookies.get(OAUTH_STATE_COOKIE_NAME)
+    target_redirect = verify_oauth_state(state, cookie_state)
+    if target_redirect is None:
+        resp = RedirectResponse(url="/login?error=invalid_state", status_code=302)
+        resp.delete_cookie(key=OAUTH_STATE_COOKIE_NAME, path="/")
+        return resp
 
+    if not code:
+        resp = RedirectResponse(url="/login?error=missing_code", status_code=302)
+        resp.delete_cookie(key=OAUTH_STATE_COOKIE_NAME, path="/")
+        return resp
+
+    cfg = get_google_oauth_config()
+    if not cfg["client_id"] or not cfg["client_secret"]:
+        resp = RedirectResponse(url="/login?error=oauth_not_configured", status_code=302)
+        resp.delete_cookie(key=OAUTH_STATE_COOKIE_NAME, path="/")
+        return resp
+
+    callback_uri = _resolve_redirect_uri(request)
+    try:
+        userinfo = await _exchange_code_for_google_profile(code, cfg, callback_uri)
+    except Exception as exc:
+        logger.warning("Google OAuth token/userinfo exchange failed: %s", exc)
+        resp = RedirectResponse(url="/login?error=oauth_exchange_failed", status_code=302)
+        resp.delete_cookie(key=OAUTH_STATE_COOKIE_NAME, path="/")
+        return resp
+
+    email = str(userinfo.get("email") or "").strip().lower()
+    email_verified = bool(userinfo.get("email_verified"))
+    name = str(userinfo.get("name") or "").strip()
+    if not email or not email_verified:
+        resp = RedirectResponse(url="/login?error=email_unverified", status_code=302)
+        resp.delete_cookie(key=OAUTH_STATE_COOKIE_NAME, path="/")
+        return resp
+
+    try:
+        account = get_account_store().register_or_touch_google_user(email=email, name=name)
+    except Exception as exc:
+        logger.error("Failed to register Google account in store: %s", exc)
+        resp = RedirectResponse(url="/login?error=account_store_error", status_code=302)
+        resp.delete_cookie(key=OAUTH_STATE_COOKIE_NAME, path="/")
+        return resp
+
+    session_val = create_session(account.email, account.name)
+    if not session_val:
+        resp = RedirectResponse(url="/login?error=session_secret_error", status_code=302)
+        resp.delete_cookie(key=OAUTH_STATE_COOKIE_NAME, path="/")
+        return resp
+
+    destination = target_redirect if account.status == "approved" else "/login"
+    response = RedirectResponse(url=destination, status_code=302)
+    _set_session_cookie(response, session_val, request)
+    response.delete_cookie(key=OAUTH_STATE_COOKIE_NAME, path="/")
+    return response
 
 
 @router.post(
-    "/login",
-    summary="Login or set initial password",
-    description="Verify password and set session cookie. If password not set yet, accepts password+passwordConfirm.",
+    "/request-access",
+    summary="Submit or update access request note",
+    description="Allows a logged-in pending user to attach or update a short note for admin review.",
 )
-async def auth_login(request: Request, body: LoginRequest):
-    """Verify password or set initial password, set cookie on success. Returns 401 or 429 on failure."""
+async def request_access(request: Request, body: AccessRequestNoteBody):
+    """Update the authenticated user's access-request note."""
     if not is_auth_enabled():
         return JSONResponse(
             status_code=400,
-            content={"error": "auth_disabled", "message": "Authentication is not configured"},
+            content={"error": "auth_disabled", "message": "Authentication is disabled"},
         )
 
-    password = (body.password or "").strip()
-    if not password:
+    cookie_val = request.cookies.get(COOKIE_NAME)
+    session_data = parse_session(cookie_val) if cookie_val else None
+    if session_data is None:
+        return JSONResponse(
+            status_code=401,
+            content={"error": "unauthorized", "message": "Google login required"},
+        )
+
+    try:
+        account = get_account_store().update_pending_note(session_data["email"], body.note)
+    except KeyError:
+        return JSONResponse(
+            status_code=404,
+            content={"error": "account_not_found", "message": "Account record not found"},
+        )
+    except ValueError as exc:
         return JSONResponse(
             status_code=400,
-            content={"error": "password_required", "message": "请输入密码"},
+            content={"error": "invalid_request", "message": str(exc)},
         )
 
-    ip = get_client_ip(request)
-    if not check_rate_limit(ip):
-        return JSONResponse(
-            status_code=429,
-            content={
-                "error": "rate_limited",
-                "message": "Too many failed attempts. Please try again later.",
-            },
-        )
-
-    password_set = is_password_set()
-
-    if not password_set:
-        # First-time setup: require passwordConfirm
-        confirm = (body.password_confirm or "").strip()
-        if password != confirm:
-            record_login_failure(ip)
-            return JSONResponse(
-                status_code=400,
-                content={"error": "password_mismatch", "message": "Passwords do not match"},
-            )
-        err = set_initial_password(password)
-        if err:
-            record_login_failure(ip)
-            return JSONResponse(
-                status_code=400,
-                content={"error": "invalid_password", "message": err},
-            )
-    else:
-        if not verify_password(password):
-            record_login_failure(ip)
-            return JSONResponse(
-                status_code=401,
-                content={"error": "invalid_password", "message": "密码错误"},
-            )
-
-    clear_rate_limit(ip)
-    session_val = create_session()
-    if not session_val:
-        return JSONResponse(
-            status_code=500,
-            content={"error": "internal_error", "message": "Failed to create session"},
-        )
-
-    resp = JSONResponse(content={"ok": True})
-    _set_session_cookie(resp, session_val, request)
-    return resp
-
-
-@router.post(
-    "/change-password",
-    summary="Change password",
-    description="Change password. Requires valid session.",
-)
-async def auth_change_password(body: ChangePasswordRequest):
-    """Change password. Requires login."""
-    if not is_password_changeable():
-        return JSONResponse(
-            status_code=400,
-            content={"error": "not_changeable", "message": "Password cannot be changed via web"},
-        )
-
-    current = (body.current_password or "").strip()
-    new_pwd = (body.new_password or "").strip()
-    new_confirm = (body.new_password_confirm or "").strip()
-
-    if not current:
-        return JSONResponse(
-            status_code=400,
-            content={"error": "current_required", "message": "请输入当前密码"},
-        )
-    if new_pwd != new_confirm:
-        return JSONResponse(
-            status_code=400,
-            content={"error": "password_mismatch", "message": "两次输入的新密码不一致"},
-        )
-
-    err = change_password(current, new_pwd)
-    if err:
-        return JSONResponse(
-            status_code=400,
-            content={"error": "invalid_password", "message": err},
-        )
-    return Response(status_code=204)
+    return {"ok": True, "user": account.to_dict()}
 
 
 @router.post(
     "/logout",
     summary="Logout",
-    description="Clear session cookie.",
+    description="Clears only the caller's session cookie without invalidating other users' sessions.",
 )
-async def auth_logout(request: Request):
-    """Clear session cookie."""
-    if is_auth_enabled() and not rotate_session_secret():
-        return JSONResponse(
-            status_code=500,
-            content={"error": "internal_error", "message": "Failed to invalidate session"},
-        )
+async def auth_logout():
+    """Clear current user's session cookies."""
     resp = Response(status_code=204)
     resp.delete_cookie(key=COOKIE_NAME, path="/")
+    resp.delete_cookie(key=OAUTH_STATE_COOKIE_NAME, path="/")
     return resp

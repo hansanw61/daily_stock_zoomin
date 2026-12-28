@@ -10,12 +10,23 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
+import httpx
 import pandas as pd
 import pytest
 
 from data_provider.realtime_types import RealtimeSource, UnifiedRealtimeQuote
+from tw_strategy_app.ai_interpreter import (
+    AiCallOptions,
+    interpret_with_llm,
+    validate_local_llm_base_url,
+)
 from tw_strategy_app.app import create_app
-from tw_strategy_app.config import TwStrategySettings, load_settings, normalize_provider
+from tw_strategy_app.config import (
+    TwStrategySettings,
+    load_settings,
+    normalize_ai_provider,
+    normalize_provider,
+)
 from tw_strategy_app.market_store import SharedTwMarketDataStore, normalize_tw_symbol
 from tw_strategy_app.shared_cache import TwSharedCache
 from tw_strategy_app.stock_directory import TwStockDirectory, TwStockEntry
@@ -632,3 +643,279 @@ def test_index_html_mobile_fullscreen_and_autohide_header():
     assert "header-hidden" in html
     assert "requestFullscreen" in html
     assert "@media (max-width: 640px)" in html
+
+
+def test_ai_provider_routing_gemini_vertex_openrouter_and_local(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gem-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-key")
+    monkeypatch.delenv("VERTEXAI_API_KEY", raising=False)
+    monkeypatch.delenv("VERTEXAI_PROJECT", raising=False)
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    monkeypatch.delenv("LOCAL_LLM_API_KEY", raising=False)
+
+    assert normalize_ai_provider("vertex_ai") == "vertexai"
+    assert normalize_ai_provider("ollama") == "local"
+    assert normalize_ai_provider("lmstudio") == "local"
+    with pytest.raises(ValueError):
+        normalize_ai_provider("unsupported_ai")
+
+    db = _InMemoryDailyDB()
+    cache = TwSharedCache(db_path=tmp_path / "shared.db")
+    fixed_now = datetime(2026, 12, 24, 15, 0, tzinfo=_TPE)
+    yf = MagicMock()
+    yf.get_daily_data.return_value = _make_ohlcv(80, end=date(2026, 12, 24), pattern="uptrend")
+    yf.get_realtime_quote.return_value = _fake_quote("2317.TW", RealtimeSource.YFINANCE, "鴻海")
+    store = SharedTwMarketDataStore(
+        TwStrategySettings(provider="yfinance", default_kline_days=60),
+        db=db,
+        shared_cache=cache,
+        yfinance_fetcher=yf,
+        now_fn=lambda: fixed_now,
+    )
+    bundle = store.get_market_bundle("2317.TW", include_institutional=False)
+    evaluation = evaluate_strategies(bundle.df, bundle.code, selected_ids=["bull_trend"])
+
+    calls = []
+
+    class _FakeTransport:
+        def completion(self, **kwargs):
+            calls.append(kwargs)
+            content = json.dumps(
+                {
+                    "summary": "測試解讀結論",
+                    "score": 81,
+                    "action": "買進",
+                    "confidence": "高",
+                    "entry_zone": "205-208",
+                    "stop_loss": "198",
+                    "target_price": "225",
+                    "strategy_comments": [],
+                    "risk_warnings": ["僅供測試"],
+                },
+                ensure_ascii=False,
+            )
+            if kwargs["model"].startswith("ollama/"):
+                content = "<think>先檢視均線與量價結構...</think>\n" + content
+            return SimpleNamespace(
+                model=kwargs["model"],
+                choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
+            )
+
+    transport = _FakeTransport()
+
+    # 1) Gemini API
+    r_gem = interpret_with_llm(
+        bundle,
+        evaluation,
+        ["bull_trend"],
+        options=AiCallOptions(provider="gemini", model="gemini-2.5-flash"),
+        transport=transport,
+    )
+    assert r_gem["provider_used"] == "gemini"
+    assert calls[-1]["model"] == "gemini/gemini-2.5-flash"
+    assert calls[-1]["api_key"] == "test-gem-key"
+
+    # 2) Vertex AI (ADC project + location)
+    r_vtx = interpret_with_llm(
+        bundle,
+        evaluation,
+        ["bull_trend"],
+        options=AiCallOptions(
+            provider="vertexai",
+            model="gemini-2.5-pro",
+            vertex_project="demo-gcp-proj",
+            vertex_location="asia-east1",
+        ),
+        transport=transport,
+    )
+    assert r_vtx["provider_used"] == "vertexai"
+    assert calls[-1]["model"] == "vertex_ai/gemini-2.5-pro"
+    assert calls[-1]["vertex_project"] == "demo-gcp-proj"
+    assert calls[-1]["vertex_location"] == "asia-east1"
+
+    # 3) OpenRouter
+    r_or = interpret_with_llm(
+        bundle,
+        evaluation,
+        ["bull_trend"],
+        options=AiCallOptions(provider="openrouter", model="deepseek/deepseek-chat-v3-0324"),
+        transport=transport,
+    )
+    assert r_or["provider_used"] == "openrouter"
+    assert calls[-1]["model"] == "openrouter/deepseek/deepseek-chat-v3-0324"
+    assert calls[-1]["api_key"] == "sk-or-test-key"
+
+    # 4a) Local LLM - Ollama (with leading <think> block)
+    r_ollama = interpret_with_llm(
+        bundle,
+        evaluation,
+        ["bull_trend"],
+        options=AiCallOptions(
+            provider="local",
+            model="qwen3:8b",
+            local_base_url="http://127.0.0.1:11434",
+        ),
+        transport=transport,
+    )
+    assert r_ollama["provider_used"] == "local"
+    assert r_ollama["score"] == 81
+    assert calls[-1]["model"] == "ollama/qwen3:8b"
+    assert calls[-1]["api_base"] == "http://127.0.0.1:11434"
+
+    # 4b) Local LLM - OpenAI-compatible LM Studio / vLLM on LAN IP
+    r_lm = interpret_with_llm(
+        bundle,
+        evaluation,
+        ["bull_trend"],
+        options=AiCallOptions(
+            provider="local",
+            model="gemma-3-12b",
+            local_base_url="http://192.168.1.20:1234/v1",
+        ),
+        transport=transport,
+    )
+    assert r_lm["provider_used"] == "local"
+    assert calls[-1]["model"] == "openai/gemma-3-12b"
+    assert calls[-1]["api_base"] == "http://192.168.1.20:1234/v1"
+    assert calls[-1]["api_key"] == "local"
+
+
+def test_local_llm_url_ssrf_guard_and_discovery(tmp_path: Path):
+    assert validate_local_llm_base_url("http://127.0.0.1:11434/") == "http://127.0.0.1:11434"
+    assert validate_local_llm_base_url("http://localhost:1234/v1") == "http://localhost:1234/v1"
+    assert validate_local_llm_base_url("http://192.168.5.10:8000/v1") == "http://192.168.5.10:8000/v1"
+
+    for bad_url in (
+        "http://169.254.169.254/latest/meta-data",
+        "https://api.evil.example.com/v1",
+        "ftp://127.0.0.1:11434",
+        "http://user:pass@127.0.0.1:11434",
+    ):
+        with pytest.raises(ValueError):
+            validate_local_llm_base_url(bad_url)
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "qwen3:8b"}, {"name": "gemma3:12b"}]})
+        return httpx.Response(404)
+
+    mock_client = httpx.Client(transport=httpx.MockTransport(_handler))
+    try:
+        app = create_app(TwStrategySettings(provider="yfinance"), local_http_client=mock_client)
+        client = TestClient(app)
+
+        ok_resp = client.get("/api/llm/local-models?base_url=http://127.0.0.1:11434")
+        assert ok_resp.status_code == 200
+        body = ok_resp.json()
+        assert body["available"] is True
+        assert body["protocol"] == "ollama"
+        assert body["models"] == ["qwen3:8b", "gemma3:12b"]
+
+        blocked_resp = client.get("/api/llm/local-models?base_url=https://api.evil.example.com/v1")
+        assert blocked_resp.status_code == 400
+    finally:
+        mock_client.close()
+
+
+def test_llm_providers_endpoint_redacts_secrets_and_ui_controls(monkeypatch):
+    secret_val = "sk-or-super-secret-value-12345"
+    monkeypatch.setenv("OPENROUTER_API_KEY", secret_val)
+
+    app = create_app(TwStrategySettings(provider="yfinance"))
+    client = TestClient(app)
+
+    resp = client.get("/api/llm/providers")
+    assert resp.status_code == 200
+    raw_json = resp.text
+    assert secret_val not in raw_json
+    data = resp.json()
+    by_id = {p["id"]: p for p in data["providers"]}
+    assert set(by_id.keys()) == {"auto", "gemini", "vertexai", "openrouter", "local"}
+    assert by_id["openrouter"]["configured"] is True
+
+    html = client.get("/").text
+    assert 'id="ai-provider-select"' in html
+    assert 'id="ai-model-input"' in html
+    assert 'id="ai-vertex-project"' in html
+    assert 'id="ai-vertex-location"' in html
+    assert 'id="ai-local-url"' in html
+    assert 'id="ai-detect-local-btn"' in html
+    assert 'id="ai-modal"' in html
+    assert 'id="ai-rerun-btn"' in html
+    assert 'id="ai-cache-meta"' in html
+    assert "共用快取" in html
+    assert "force_refresh" in html
+
+
+def test_shared_ai_cache_12h_across_clients_and_force_refresh(tmp_path: Path):
+    db = _InMemoryDailyDB()
+    cache = TwSharedCache(db_path=tmp_path / "shared.db")
+    directory = TwStockDirectory(db_path=tmp_path / "shared.db", fetcher_fn=lambda: [])
+    fixed_now = datetime(2026, 12, 24, 15, 0, tzinfo=_TPE)
+    yf = MagicMock()
+    yf.get_daily_data.return_value = _make_ohlcv(80, end=date(2026, 12, 24), pattern="uptrend")
+    yf.get_realtime_quote.return_value = _fake_quote("2317.TW", RealtimeSource.YFINANCE, "鴻海")
+
+    settings = TwStrategySettings(provider="yfinance", default_kline_days=60, auto_add_env=False)
+    store = SharedTwMarketDataStore(
+        settings, db=db, shared_cache=cache, yfinance_fetcher=yf, now_fn=lambda: fixed_now
+    )
+    calls = {"count": 0}
+
+    def _fake_llm(prompt: str, sys_prompt: str):
+        calls["count"] += 1
+        return (
+            json.dumps(
+                {
+                    "summary": f"第 {calls['count']} 次解讀",
+                    "score": 80,
+                    "action": "買進",
+                    "confidence": "中",
+                    "entry_zone": "205-208",
+                    "stop_loss": "198",
+                    "target_price": "224",
+                    "strategy_comments": [],
+                    "risk_warnings": [],
+                },
+                ensure_ascii=False,
+            ),
+            "mock-vertex",
+        )
+
+    app = create_app(settings, store=store, stock_directory=directory, llm_caller=_fake_llm)
+    client_desktop = TestClient(app)
+    client_tablet = TestClient(app)
+
+    req_body = {"code": "2317.TW", "strategies": ["bull_trend"], "include_institutional": False}
+
+    # First call from desktop runs LLM and populates shared SQLite cache.
+    r1 = client_desktop.post("/api/analyze/ai", json=req_body)
+    assert r1.status_code == 200
+    b1 = r1.json()
+    assert b1["cache_hit"] is False
+    assert b1["cached_at"]
+    assert b1["cache_ttl_seconds"] == 43200
+    assert calls["count"] == 1
+
+    # Second call from tablet hits shared cache (0 extra LLM calls).
+    r2 = client_tablet.post("/api/analyze/ai", json=req_body)
+    assert r2.status_code == 200
+    b2 = r2.json()
+    assert b2["cache_hit"] is True
+    assert b2["summary"] == b1["summary"]
+    assert calls["count"] == 1
+
+    # Force refresh bypasses cache and updates shared entry.
+    r3 = client_tablet.post("/api/analyze/ai", json={**req_body, "force_refresh": True})
+    assert r3.status_code == 200
+    b3 = r3.json()
+    assert b3["cache_hit"] is False
+    assert b3["summary"] == "第 2 次解讀"
+    assert calls["count"] == 2
+
+    # Direct TTL expiry check (> 12h evicted)
+    expired_now = datetime.now(tz=_TPE) + timedelta(hours=13)
+    assert cache.get_ai_result("nonexistent", ttl_seconds=43200, now_tpe=expired_now) is None
+    with cache._connect() as conn:
+        any_key = conn.execute("SELECT cache_key FROM tw_shared_ai_cache LIMIT 1").fetchone()["cache_key"]
+    assert cache.get_ai_result(any_key, ttl_seconds=43200, now_tpe=expired_now) is None

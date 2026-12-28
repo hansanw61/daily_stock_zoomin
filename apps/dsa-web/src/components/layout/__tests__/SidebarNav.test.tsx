@@ -13,6 +13,16 @@ const completionBadgeState = { value: true };
 vi.mock('../../../contexts/AuthContext', () => ({
   useAuth: () => ({
     authEnabled: true,
+    isAdmin: true,
+    loggedIn: true,
+    user: {
+      email: 'hans.anw61@gmail.com',
+      name: 'Hans',
+      role: 'admin',
+      status: 'approved',
+      note: '',
+      updatedAt: '',
+    },
     logout: mockLogout,
   }),
 }));

@@ -143,6 +143,21 @@ class TwSharedCache:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS tw_shared_ai_cache (
+                    cache_key TEXT PRIMARY KEY,
+                    code TEXT NOT NULL,
+                    provider_used TEXT,
+                    model_used TEXT,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_tw_shared_ai_cache_code ON tw_shared_ai_cache(code)"
+            )
             conn.commit()
         self._initialized = True
 
@@ -368,3 +383,91 @@ class TwSharedCache:
                 saved += 1
             conn.commit()
         return saved
+
+    def get_ai_result(
+        self,
+        cache_key: str,
+        *,
+        ttl_seconds: int = 43200,
+        now_tpe: Optional[datetime] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Read a fresh shared AI interpretation result if within ``ttl_seconds``."""
+        self.ensure_schema()
+        key = str(cache_key or "").strip()
+        if not key or ttl_seconds <= 0:
+            return None
+        cur = _to_tpe(now_tpe)
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT payload_json, created_at
+                FROM tw_shared_ai_cache
+                WHERE cache_key = ?
+                """,
+                (key,),
+            ).fetchone()
+            if row is None:
+                return None
+            created_raw = str(row["created_at"] or "")
+            try:
+                created_dt = _to_tpe(datetime.fromisoformat(created_raw))
+                age_seconds = (cur - created_dt).total_seconds()
+            except ValueError:
+                age_seconds = float(ttl_seconds) + 1.0
+            if age_seconds >= float(ttl_seconds) or age_seconds < 0:
+                conn.execute("DELETE FROM tw_shared_ai_cache WHERE cache_key = ?", (key,))
+                return None
+            try:
+                payload = json.loads(str(row["payload_json"]))
+            except json.JSONDecodeError:
+                conn.execute("DELETE FROM tw_shared_ai_cache WHERE cache_key = ?", (key,))
+                return None
+            if not isinstance(payload, dict):
+                return None
+            payload["cache_hit"] = True
+            payload["cached_at"] = created_raw
+            payload["cache_ttl_seconds"] = int(ttl_seconds)
+            return payload
+
+    def save_ai_result(
+        self,
+        cache_key: str,
+        code: str,
+        payload: Dict[str, Any],
+        *,
+        now_tpe: Optional[datetime] = None,
+    ) -> str:
+        """Persist an AI interpretation result in the shared SQLite cache."""
+        self.ensure_schema()
+        key = str(cache_key or "").strip()
+        canonical_code = str(code or "").strip().upper()
+        created_at = _to_tpe(now_tpe).isoformat(timespec="seconds")
+        stored = dict(payload)
+        stored.pop("cache_hit", None)
+        stored.pop("cached_at", None)
+        stored.pop("cache_ttl_seconds", None)
+        serialized = json.dumps(stored, ensure_ascii=False, default=str)
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO tw_shared_ai_cache
+                    (cache_key, code, provider_used, model_used, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                    code = excluded.code,
+                    provider_used = excluded.provider_used,
+                    model_used = excluded.model_used,
+                    payload_json = excluded.payload_json,
+                    created_at = excluded.created_at
+                """,
+                (
+                    key,
+                    canonical_code,
+                    str(stored.get("provider_used") or ""),
+                    str(stored.get("model_used") or ""),
+                    serialized,
+                    created_at,
+                ),
+            )
+            conn.commit()
+        return created_at

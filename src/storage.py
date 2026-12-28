@@ -841,6 +841,7 @@ class LLMUsage(Base):
     call_type = Column(String(32), nullable=False, index=True)
     model = Column(String(128), nullable=False)
     stock_code = Column(String(16), nullable=True)
+    user_email = Column(String(255), nullable=True, index=True)
     provider = Column(String(64), nullable=True)
     prompt_tokens = Column(Integer, nullable=False, default=0)
     completion_tokens = Column(Integer, nullable=False, default=0)
@@ -2519,7 +2520,8 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
             return
 
         max_retries = self._sqlite_write_retry_max
-        for column, column_type in _LLM_USAGE_TELEMETRY_COLUMN_SQL.items():
+        extra_columns = list(_LLM_USAGE_TELEMETRY_COLUMN_SQL.items()) + [("user_email", "VARCHAR(255)")]
+        for column, column_type in extra_columns:
             if column in existing:
                 continue
             for attempt in range(max_retries + 1):
@@ -4932,13 +4934,20 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
         completion_tokens: int,
         total_tokens: int,
         stock_code: Optional[str] = None,
+        user_email: Optional[str] = None,
         **telemetry: Any,
     ) -> None:
         """Append one LLM call record to llm_usage."""
+        normalized_email = (
+            user_email.strip().lower()
+            if isinstance(user_email, str) and user_email.strip()
+            else None
+        )
         row_values: Dict[str, Any] = {
             "call_type": call_type,
             "model": model or "unknown",
             "stock_code": stock_code,
+            "user_email": normalized_email,
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "total_tokens": total_tokens,
@@ -4961,7 +4970,9 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
           by_call_type: list of {call_type, calls, prompt_tokens,
             completion_tokens, total_tokens},
           by_model: list of {model, calls, prompt_tokens, completion_tokens,
-            total_tokens, max_total_tokens}
+            total_tokens, max_total_tokens},
+          by_user: list of {user_email, calls, prompt_tokens,
+            completion_tokens, total_tokens}
         """
         with self.session_scope() as session:
             base_filter = and_(
@@ -5008,6 +5019,20 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 .order_by(desc(func.sum(LLMUsage.total_tokens)))
             ).all()
 
+            # Breakdown by triggering user email
+            by_user_rows = session.execute(
+                select(
+                    LLMUsage.user_email,
+                    func.count(LLMUsage.id).label("calls"),
+                    func.coalesce(func.sum(LLMUsage.prompt_tokens), 0).label("prompt_tokens"),
+                    func.coalesce(func.sum(LLMUsage.completion_tokens), 0).label("completion_tokens"),
+                    func.coalesce(func.sum(LLMUsage.total_tokens), 0).label("tokens"),
+                )
+                .where(base_filter)
+                .group_by(LLMUsage.user_email)
+                .order_by(desc(func.sum(LLMUsage.total_tokens)))
+            ).all()
+
         return {
             "total_calls": totals.calls,
             "total_prompt_tokens": totals.prompt_tokens,
@@ -5034,32 +5059,33 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 }
                 for r in by_model_rows
             ],
+            "by_user": [
+                {
+                    "user_email": r.user_email,
+                    "calls": r.calls,
+                    "prompt_tokens": r.prompt_tokens,
+                    "completion_tokens": r.completion_tokens,
+                    "total_tokens": r.tokens,
+                }
+                for r in by_user_rows
+            ],
         }
 
-    def get_llm_usage_records(
+    def get_llm_usage_trends(
         self,
         from_dt: datetime,
         to_dt: datetime,
-        limit: int = 50,
     ) -> List[Dict[str, Any]]:
-        """Return recent LLM usage audit rows between from_dt and to_dt.
-
-        Each row contains id, call_type, model, stock_code, prompt_tokens,
-        completion_tokens, total_tokens, and called_at. Results are ordered by
-        newest call first, and limit is clamped to the public API range.
-        """
-        normalized_limit = max(1, min(int(limit or 50), 200))
+        """Return daily LLM usage trend series ordered ascending by date."""
+        date_expr = func.date(LLMUsage.called_at)
         with self.session_scope() as session:
             rows = session.execute(
                 select(
-                    LLMUsage.id,
-                    LLMUsage.call_type,
-                    LLMUsage.model,
-                    LLMUsage.stock_code,
-                    LLMUsage.prompt_tokens,
-                    LLMUsage.completion_tokens,
-                    LLMUsage.total_tokens,
-                    LLMUsage.called_at,
+                    date_expr.label("day"),
+                    func.count(LLMUsage.id).label("calls"),
+                    func.coalesce(func.sum(LLMUsage.prompt_tokens), 0).label("prompt_tokens"),
+                    func.coalesce(func.sum(LLMUsage.completion_tokens), 0).label("completion_tokens"),
+                    func.coalesce(func.sum(LLMUsage.total_tokens), 0).label("tokens"),
                 )
                 .where(
                     and_(
@@ -5067,6 +5093,66 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                         LLMUsage.called_at <= to_dt,
                     )
                 )
+                .group_by(date_expr)
+                .order_by(date_expr.asc())
+            ).all()
+
+        return [
+            {
+                "date": str(r.day or ""),
+                "calls": r.calls,
+                "prompt_tokens": r.prompt_tokens,
+                "completion_tokens": r.completion_tokens,
+                "total_tokens": r.tokens,
+            }
+            for r in rows
+            if r.day is not None
+        ]
+
+    def get_llm_usage_records(
+        self,
+        from_dt: datetime,
+        to_dt: datetime,
+        limit: int = 50,
+        user_email: Optional[str] = None,
+        model: Optional[str] = None,
+        call_type: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Return recent LLM usage audit rows between from_dt and to_dt.
+
+        Supports optional exact filters for user_email ("__system__" matches NULL),
+        model, and call_type. Results are ordered newest call first.
+        """
+        normalized_limit = max(1, min(int(limit or 50), 200))
+        filters = [
+            LLMUsage.called_at >= from_dt,
+            LLMUsage.called_at <= to_dt,
+        ]
+        if user_email is not None and user_email.strip() != "":
+            target_user = user_email.strip().lower()
+            if target_user == "__system__":
+                filters.append(LLMUsage.user_email.is_(None))
+            else:
+                filters.append(LLMUsage.user_email == target_user)
+        if model is not None and model.strip() != "":
+            filters.append(LLMUsage.model == model.strip())
+        if call_type is not None and call_type.strip() != "":
+            filters.append(LLMUsage.call_type == call_type.strip())
+
+        with self.session_scope() as session:
+            rows = session.execute(
+                select(
+                    LLMUsage.id,
+                    LLMUsage.call_type,
+                    LLMUsage.model,
+                    LLMUsage.stock_code,
+                    LLMUsage.user_email,
+                    LLMUsage.prompt_tokens,
+                    LLMUsage.completion_tokens,
+                    LLMUsage.total_tokens,
+                    LLMUsage.called_at,
+                )
+                .where(and_(*filters))
                 .order_by(desc(LLMUsage.called_at), desc(LLMUsage.id))
                 .limit(normalized_limit)
             ).all()
@@ -5077,6 +5163,7 @@ class DatabaseManager(metaclass=_DatabaseManagerMeta):
                 "call_type": r.call_type,
                 "model": r.model,
                 "stock_code": r.stock_code,
+                "user_email": r.user_email,
                 "prompt_tokens": r.prompt_tokens,
                 "completion_tokens": r.completion_tokens,
                 "total_tokens": r.total_tokens,
@@ -5097,9 +5184,14 @@ def persist_llm_usage(
     model: str,
     call_type: str,
     stock_code: Optional[str] = None,
+    user_email: Optional[str] = None,
 ) -> None:
     """Fire-and-forget: write one LLM call record to llm_usage. Never raises."""
     try:
+        if user_email is None:
+            from src.utils.request_context import get_current_user_email
+
+            user_email = get_current_user_email()
         if usage is None:
             usage = {}
         prompt_cache_telemetry_disabled = bool(
@@ -5157,6 +5249,7 @@ def persist_llm_usage(
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,
             stock_code=stock_code,
+            user_email=user_email,
             **telemetry,
         )
     except Exception as exc:

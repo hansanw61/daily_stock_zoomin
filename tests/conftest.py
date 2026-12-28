@@ -251,3 +251,28 @@ class _ThreadlessTestClient:
 
 fastapi.testclient.TestClient = _ThreadlessTestClient
 starlette.testclient.TestClient = _ThreadlessTestClient
+
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _isolate_google_auth_default(monkeypatch: pytest.MonkeyPatch):
+    """Prevent workspace .env GOOGLE_AUTH_ENABLED=true from blocking unrelated API tests."""
+    import src.auth as _auth
+    from src.account_store import reset_account_store
+
+    if "GOOGLE_AUTH_ENABLED" not in _orig_environ_snapshot():
+        monkeypatch.setenv("GOOGLE_AUTH_ENABLED", "false")
+    _auth.refresh_auth_state()
+    reset_account_store()
+    yield
+    _auth.refresh_auth_state()
+    reset_account_store()
+
+
+def _orig_environ_snapshot() -> dict:
+    import os
+
+    return os.environ
+

@@ -353,7 +353,7 @@ class TestSettingsHelpMetadata(unittest.TestCase):
         "VISION_MODEL",
     }
     _SYSTEM_HIDDEN_KEYS = {
-        "ADMIN_AUTH_ENABLED",
+        "GOOGLE_AUTH_ENABLED",
     }
 
     _HELP_KEYS = (
@@ -374,7 +374,7 @@ class TestSettingsHelpMetadata(unittest.TestCase):
         "WECHAT_WEBHOOK_URL",
         "EMAIL_RECEIVERS",
         "SCHEDULE_TIME",
-        "ADMIN_AUTH_ENABLED",
+        "GOOGLE_AUTH_ENABLED",
         # PR3 Phase 1: Agent + Event Alert
         "AGENT_MODE",
         "AGENT_MAX_STEPS",
@@ -520,9 +520,9 @@ class TestSettingsHelpMetadata(unittest.TestCase):
         self.assertIn("docs/full-guide.md", fields["STOCK_LIST"]["docs"][0]["href"])
 
     def test_admin_auth_help_is_read_only_in_generic_settings(self):
-        field = get_field_definition("ADMIN_AUTH_ENABLED")
+        field = get_field_definition("GOOGLE_AUTH_ENABLED")
         self.assertFalse(field["is_editable"])
-        self.assertIn("auth_settings_endpoint_required", field.get("warning_codes", []))
+        self.assertIn("public_webui_requires_auth", field.get("warning_codes", []))
 
 
 class TestIssue1512SettingsFields(unittest.TestCase):
