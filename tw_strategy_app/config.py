@@ -61,7 +61,7 @@ def _coerce_bounded_int(value: Any, default: int, *, minimum: int, maximum: int)
 class TwStrategySettings:
     """Runtime settings for tw_strategy_app."""
 
-    host: str = "127.0.0.1"
+    host: str = "0.0.0.0"
     port: int = 8766
     provider: str = "yfinance"
     fallback_to_yfinance: bool = False
@@ -110,9 +110,9 @@ def load_settings(
     ds_cfg = raw.get("data_source") if isinstance(raw.get("data_source"), dict) else {}
     wl_cfg = raw.get("watchlist") if isinstance(raw.get("watchlist"), dict) else {}
 
-    host = str(host_override if host_override is not None else server_cfg.get("host") or "127.0.0.1").strip()
+    host = str(host_override if host_override is not None else server_cfg.get("host") or "0.0.0.0").strip()
     if not host:
-        host = "127.0.0.1"
+        host = "0.0.0.0"
     port = _coerce_bounded_int(
         port_override if port_override is not None else server_cfg.get("port"),
         8766,

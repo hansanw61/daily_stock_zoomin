@@ -148,6 +148,7 @@ def _fake_quote(code: str, source: RealtimeSource = RealtimeSource.YFINANCE, nam
 
 def test_settings_defaults_to_yfinance_and_supports_yuanta_override(tmp_path: Path):
     default_cfg = load_settings()
+    assert default_cfg.host == "0.0.0.0"
     assert default_cfg.provider == "yfinance"
     assert default_cfg.fallback_to_yfinance is False
     assert default_cfg.port == 8766
@@ -158,6 +159,7 @@ def test_settings_defaults_to_yfinance_and_supports_yuanta_override(tmp_path: Pa
         encoding="utf-8",
     )
     loaded = load_settings(custom_yaml)
+    assert loaded.host == "0.0.0.0"
     assert loaded.provider == "yuanta"
     assert loaded.fallback_to_yfinance is True
     assert loaded.port == 9001
