@@ -471,3 +471,19 @@ def test_index_html_has_collapsible_sidebar():
     assert 'id="sidebar-panel"' in html
     assert "sidebar-collapsed" in html
     assert "tw_strategy_sidebar_collapsed" in html
+
+
+def test_index_html_tablet_and_desktop_responsive_layout():
+    app = create_app(TwStrategySettings(provider="yfinance"))
+    client = TestClient(app)
+    resp = client.get("/")
+    assert resp.status_code == 200
+    html = resp.text
+    assert "viewport-fit=cover" in html
+    assert 'id="options-toggle-btn"' in html
+    assert 'id="topbar-options"' in html
+    assert 'id="sidebar-backdrop"' in html
+    assert 'id="drawer-close-btn"' in html
+    assert "@media (max-width: 1023px)" in html
+    assert "@media (min-width: 1200px)" in html
+    assert "@media (pointer: coarse)" in html
